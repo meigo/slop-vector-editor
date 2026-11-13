@@ -233,6 +233,10 @@ describe("moving and naming objects", () => {
     // Long text is cut, because `rowLabel` also feeds tooltips and notices, which do not truncate.
     expect(title("A".repeat(40))).toBe(`${"A".repeat(24)}…`);
     expect(title("A".repeat(24))).toBe("A".repeat(24));
+    // Cut by grapheme, never inside a ZWJ emoji or a flag (slop-paint review, 2026-11-13).
+    const family = "👨‍👩‍👧";
+    expect(title("A".repeat(23) + family + "B")).toBe(`${"A".repeat(23)}${family}…`);
+    expect(title("🇪🇪".repeat(25))).toBe(`${"🇪🇪".repeat(24)}…`);
     // An explicit name still wins over the text.
     expect(rowLabel({ ...base, name: "Logo", kind: "path", subpaths: [], text: meta })).toBe(
       "Logo",

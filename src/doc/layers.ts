@@ -230,7 +230,14 @@ const LABEL_MAX = 24;
 function titleLabel(text: string): string {
   const line = text.split("\n", 1)[0].replace(/\s+/g, " ").trim();
   if (line === "") return "Title";
-  return [...line].length > LABEL_MAX ? `${[...line].slice(0, LABEL_MAX).join("")}…` : line;
+  // Cut by grapheme, so a ZWJ emoji or a flag is never split (slop-paint review, 2026-11-13).
+  const g = [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(line)];
+  return g.length > LABEL_MAX
+    ? `${g
+        .slice(0, LABEL_MAX)
+        .map((s) => s.segment)
+        .join("")}…`
+    : line;
 }
 
 export function rowLabel(node: Node): string {
