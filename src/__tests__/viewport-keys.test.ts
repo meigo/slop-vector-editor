@@ -71,6 +71,11 @@ describe("viewport", () => {
     );
     expect(wheelView(v0, zoom, at)).toEqual(v0);
   });
+
+  it("does not cap a trackpad pinch, whose deltas are fractional pixels (review 2026-11-14)", () => {
+    const pinch = { deltaX: 0, deltaY: -25.5, deltaMode: 0, ctrlKey: true, metaKey: false };
+    expect(wheelView(v0, pinch, { x: 0, y: 0 }).zoom).toBeCloseTo(2 * Math.exp(0.255));
+  });
 });
 
 describe("commandForKey", () => {

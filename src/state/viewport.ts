@@ -160,9 +160,13 @@ export function wheelView(v: View, e: WheelLike, at: Vec): View {
   const dy = e.deltaY * unit;
   // Ctrl/Cmd-wheel: exp(−dy / 100), which follows a trackpad pinch's small deltas; each event is
   // capped at ±10 px so one mouse notch (~100 px in Chrome, 3 lines in Firefox) zooms ~10%, not
-  // ×2.7 (slop-paint 4bd2825).
-  if (e.ctrlKey || e.metaKey)
-    return zoomAt(v, at, Math.exp(-Math.max(-10, Math.min(10, dy)) / 100));
+  // ×2.7 (slop-paint 4bd2825). Only a notch is capped — lines or pages, or whole pixels: Chromium
+  // and Firefox deliver a trackpad pinch as ctrl-wheel in fractional pixels, and capping it made a
+  // fast pinch fall behind the fingers (review 2026-11-14).
+  if (e.ctrlKey || e.metaKey) {
+    const notch = e.deltaMode !== 0 || Number.isInteger(e.deltaY);
+    return zoomAt(v, at, Math.exp(-(notch ? Math.max(-10, Math.min(10, dy)) : dy) / 100));
+  }
   return panBy(v, -dx, -dy);
 }
 

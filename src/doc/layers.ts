@@ -1,6 +1,7 @@
 import { IDENTITY, multiply, reparent, sameMat, type Mat } from "../geom/mat";
 import { idFor, type Doc, type Layer, type Node } from "./document";
 import { ancestorIds, findNode, mapNodes } from "./tree";
+import { graphemes } from "../text/graphemes";
 
 /** Spec (M3a) §2–§3: pure layer, naming and z-order edits. Every edit returns the same document
  *  when nothing changes, and none leaves the document without a layer. */
@@ -230,14 +231,16 @@ const LABEL_MAX = 24;
 function titleLabel(text: string): string {
   const line = text.split("\n", 1)[0].replace(/\s+/g, " ").trim();
   if (line === "") return "Title";
-  // Cut by grapheme, so a ZWJ emoji or a flag is never split (slop-paint review, 2026-11-13).
-  const g = [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(line)];
-  return g.length > LABEL_MAX
-    ? `${g
-        .slice(0, LABEL_MAX)
-        .map((s) => s.segment)
-        .join("")}…`
-    : line;
+  // Cut by grapheme, so a ZWJ emoji or a flag is never split (slop-paint review, 2026-11-13);
+  // stops reading one past the limit, since a title can be 2000 characters.
+  let cut = "";
+  let n = 0;
+  for (const g of graphemes(line)) {
+    if (n === LABEL_MAX) return `${cut}…`;
+    cut += g;
+    n++;
+  }
+  return line;
 }
 
 export function rowLabel(node: Node): string {

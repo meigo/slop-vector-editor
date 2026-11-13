@@ -62,14 +62,28 @@
     <span class="section-title">Size</span>
     <div class="flex items-center gap-3 text-xs">
       <label class="flex items-center gap-1">
-        W <input class="field w-24" type="number" min="1" max={MAX_ARTBOARD} bind:value={w} />
+        W <input
+          class="field w-24"
+          type="number"
+          min="0.01"
+          step="any"
+          max={MAX_ARTBOARD}
+          bind:value={w}
+        />
       </label>
       <label class="flex items-center gap-1">
-        H <input class="field w-24" type="number" min="1" max={MAX_ARTBOARD} bind:value={h} />
+        H <input
+          class="field w-24"
+          type="number"
+          min="0.01"
+          step="any"
+          max={MAX_ARTBOARD}
+          bind:value={h}
+        />
       </label>
       <span class="text-muted">px</span>
     </div>
-    {#if refusal}<span class="text-xs text-muted" role="status">{refusal}</span>{/if}
+    <span class="min-h-4 text-xs text-muted" role="status">{refusal ?? ""}</span>
   </div>
   {#if hasUnsavedWork()}
     <p class="mt-3 text-xs text-warn">

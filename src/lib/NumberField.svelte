@@ -55,19 +55,8 @@
   }
 
   let input: HTMLInputElement | undefined;
-  let row: HTMLLabelElement | undefined;
-
-  // A typed value commits on blur, but on iPad a tap on a button (Align, Undo, a toggle) does not
-  // blur the field: the button acted first and the value landed afterwards, on top of it. While
-  // typing, any press outside this row blurs — and so commits — before that press's click runs.
-  $effect(() => {
-    if (!editing) return;
-    const onpress = (e: PointerEvent) => {
-      if (!row?.contains(e.target as Node)) input?.blur();
-    };
-    window.addEventListener("pointerdown", onpress, true);
-    return () => window.removeEventListener("pointerdown", onpress, true);
-  });
+  // A typed value commits on blur; on iPad a tap on a button does not blur, so `App.svelte` blurs
+  // the focused field when a press lands on another control (review 2026-11-14).
   // Non-reactive on purpose: nothing renders from it.
   let scrub: {
     id: number;
@@ -163,7 +152,7 @@
      full-width control (a button, a select, the align row) ran to it, and the two right edges read
      as a step. `pointer-events-none` so a click on the unit still lands in the input, and the
      input's right padding is what keeps the digits off it. -->
-<label bind:this={row} class="field-row text-xs whitespace-nowrap">
+<label class="field-row text-xs whitespace-nowrap">
   <span class="text-muted">{label}</span>
   <span class="relative block w-full min-w-0">
     <!-- Drag sideways to change (2026-09-28); `touch-pan-y` leaves a vertical finger-scroll of the
@@ -189,6 +178,7 @@
       }}
       oninput={(e) => (draft = e.currentTarget.value)}
       onkeydown={(e) => {
+        if (e.isComposing || e.keyCode === 229) return; // an IME's own Enter/Escape
         if (e.key === "Enter") e.currentTarget.blur();
         if (e.key === "Escape") {
           editing = false;
