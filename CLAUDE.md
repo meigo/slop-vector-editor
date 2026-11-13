@@ -25,7 +25,7 @@ entries supersede earlier ones — mark superseded entries).
 - `npm test` — Vitest, node env, no DOM — 1516 tests in 98 files. Only pure logic is unit-tested.
 - `npm run test:ipad` — iPad smoke check (`scripts/ipad-smoke.mjs`, Playwright, ported from
   slop-paint 2026-10-01, extended the same day): the app in WebKit (Safari's engine) at iPad Pro 11
-  with touch, in a fresh profile (never the user's autosave) — 27 checks, landscape then portrait.
+  with touch, in a fresh profile (never the user's autosave) — 28 checks, landscape then portrait.
   Starts its own dev server on a free port; `npm run test:ipad -- <url>` checks a URL (e.g. the
   deployed site). Screenshots in `test-results/ipad/` (gitignored); exit 1 on failure. First run
   per machine: `npx playwright install webkit`. **Two strengths of evidence:** real taps
@@ -149,7 +149,9 @@ every user-visible change.
   resting palm lifted mid-stroke never undoes it. Canvas feeds it every pointer **before**
   routing, which can return early ("ignore", "menu") before the tracking; a second or third finger
   is routed to "pinch" and joins the pinch; undo/redo run after
-  `endPointer`, once a pinch has cancelled the first finger's tool action).
+  `endPointer`, once a pinch has cancelled the first finger's tool action, and after the view is put
+  back to where it was when the first finger landed — the pinch had applied the tap's few px of
+  travel, 2026-11-14).
 - `src/state/` — `session.ts` (doc + undo + gesture + saved marker, pure), `history.ts`,
   `viewport.ts` (`View` carries an optional `rotation` — invariant 51 — with `viewMatrix`, `viewAngle`, `rotateAt`, `snappedRotation`, `steppedRotation`; `fitRect` takes a rotation; `pinch` also twists; incl. `revealPan`, the pure smallest pan that brings the caret's rectangle into the visible area, spec M22 §6), `keys.ts`, `commands.ts`, `properties.ts` (style/geometry summaries for the
   properties panel, incl. mixed-value handling), `clipboard.ts` (pure copy text and paste

@@ -85,6 +85,15 @@
     view: typeof app.view;
     down: PointerEvent;
   } | null = null;
+  /** The view when the first of the current touches landed. A two- or three-finger tap allows
+   *  15 px of travel, which the pinch has already applied as zoom, pan and twist; the tap puts the
+   *  view back to this before undoing (slop-paint review, 2026-11-13). */
+  const touchesDown = new Set<number>();
+  let tapView: typeof app.view | null = null;
+  function liftTouch(id: number) {
+    touchesDown.delete(id);
+    if (touchesDown.size === 0) tapView = null;
+  }
   const longPress = createLongPress((client) => {
     // Checked again at firing: the tool may have changed during the hold, and cancelling a stroke
     // with no menu to open would only lose it (review H1).
@@ -229,6 +238,8 @@
   function onpointerdown(e: PointerEvent) {
     app.contextMenu = null;
     if (e.pointerType === "touch") {
+      if (touchesDown.size === 0) tapView = app.view;
+      touchesDown.add(e.pointerId);
       fingerTap.down(e.pointerId, { x: e.clientX, y: e.clientY }, e.timeStamp);
       // A finger landing while a Pencil or mouse is down is a palm, never a tap.
       for (const t of pointerTypes.values()) if (t !== "touch") fingerTap.spoil();
@@ -526,7 +537,11 @@
   {onpointermove}
   onpointerup={(e) => {
     const taps = e.pointerType === "touch" ? fingerTap.up(e.pointerId, e.timeStamp) : null;
+    const view = tapView;
+    if (e.pointerType === "touch") liftTouch(e.pointerId);
     endPointer(e, false);
+    // The few pixels the tap's fingers travelled moved the view; a tap is not a pinch.
+    if (taps !== null && view && app.view !== view) setView(view);
     // After the gesture bookkeeping: a pinch the second finger started has already cancelled the
     // first finger's tool action, so undo acts on the document as it was before the tap.
     if (taps === 2) undo();
@@ -534,11 +549,13 @@
   }}
   onpointercancel={(e) => {
     fingerTap.cancel(e.pointerId);
+    if (e.pointerType === "touch") liftTouch(e.pointerId);
     endPointer(e, true);
   }}
   onlostpointercapture={(e) => {
     if (e.target !== host) return;
     fingerTap.cancel(e.pointerId);
+    if (e.pointerType === "touch") liftTouch(e.pointerId);
     endPointer(e, true);
   }}
   {oncontextmenu}
