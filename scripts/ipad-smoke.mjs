@@ -379,6 +379,29 @@ try {
     "[sim] a two-finger tap undoes and a three-finger tap redoes",
   );
 
+  // A tap's fingers may travel up to 15 px, which the pinch applies as it goes; the tap must put
+  // the view back (slop-paint review, 2026-11-13).
+  const zt = await zoom();
+  const spread = [
+    { type: "down", id: 60, kind: "touch", x: c.x, y: c.y },
+    { type: "down", id: 61, kind: "touch", x: c.x + 60, y: c.y, wait: 15 },
+    { type: "move", id: 60, kind: "touch", x: c.x - 10, y: c.y + 4, wait: 16 },
+    { type: "move", id: 61, kind: "touch", x: c.x + 70, y: c.y - 4 },
+    { type: "up", id: 60, kind: "touch", x: c.x - 10, y: c.y + 4, wait: 40 },
+    { type: "up", id: 61, kind: "touch", x: c.x + 70, y: c.y - 4, wait: 10 },
+  ];
+  const tapObjs = await objects();
+  await gesture(multiTap(fingers(3, 70))); // redo the Cut, so the drifting tap has it to undo
+  await page.waitForTimeout(250);
+  const recut = (await objects()) === tapObjs - 1;
+  await gesture(spread);
+  await page.waitForTimeout(250);
+  const ztAfter = await zoom();
+  check(
+    recut && ztAfter === zt && (await objects()) === tapObjs,
+    `[sim] a two-finger tap whose fingers drift a few px undoes and leaves the zoom at ${zt} (${ztAfter})`,
+  );
+
   const z0 = await zoom();
   const undo0 = await undoTitle();
   const pinch = [

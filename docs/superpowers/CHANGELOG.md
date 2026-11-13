@@ -3784,3 +3784,22 @@ slop-paint ported `NumberField` + `scrub.ts` (its 3b856bf) and found two bugs th
   `pointerdown`, and X returns to its pre-typing value with the rect kept. Not checked: Playwright's
   WebKit blurs on the tap's `mousedown` anyway, so the iPad's no-blur behaviour itself is untested
   here — owed on the iPad (checklist).
+
+## 2026-11-14 — Two fixes from the slop-paint review (2026-11-13)
+
+slop-paint's full review (its c07c282) listed four findings in code shared with this app. Two apply:
+
+- **A two-finger undo tap nudged the view.** A tap allows each finger 15 px of travel, and the
+  pinch the second finger starts applies every move from the first — zoom, pan and (since M24)
+  twist — so an undo tap left the page slightly zoomed or moved. `Canvas.svelte` now keeps the view
+  from when the first of the current touches landed and puts it back when `fingerTap` reports a
+  two- or three-finger tap, before the undo/redo. A real pinch is untouched (no dead zone, no lag).
+- **A title's layer label could split an emoji.** `titleLabel` cut at 24 code points, which never
+  leaves a lone surrogate but can cut a ZWJ emoji or a flag; it now cuts at 24 graphemes
+  (`Intl.Segmenter`).
+- Not applicable: NumberField's stale typed value (ours commits only on blur/Enter, never per
+  keystroke — see 2026-10-21), and the font library wiped by a failed startup read (our Google
+  Fonts cache writes one family per key and never rewrites the list).
+- Checked: `npm test` 1516; build 0/0; `test:ipad` passes, 28 checks — the new `[sim]` check (two
+  fingers spread 10 px each) fails without the fix (zoom 41% → 55%) and passes with it. Not
+  checked: real fingers on the iPad (checklist).

@@ -22,6 +22,8 @@ polish.
 - [x] **P2** A two-finger pinch that zooms never undoes.
 - [x] **P2** A slow two-finger tap (held ~½ s), or one where the fingers slide a little, does
       nothing (no undo).
+- [ ] **P2** A quick two-finger tap whose fingers shift slightly undoes and leaves the zoom, pan and
+      angle exactly as they were (2026-11-14; before, the pinch applied the shift).
 - [x] **P1** **Long press** (hold still ~½ s) on an object with the Select tool opens the context
       menu with that object selected; lifting the finger does **not** trigger a menu item; a tap on
       an item then works. Same with the Node tool (Delete node(s) in the menu). Same with the Pencil.
