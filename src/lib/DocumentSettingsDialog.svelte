@@ -109,7 +109,8 @@
         W <input
           class="field w-24"
           type="number"
-          min="0"
+          min="0.01"
+          step="any"
           max={MAX_ARTBOARD}
           bind:value={w}
           oninput={typedW}
@@ -134,7 +135,8 @@
         H <input
           class="field w-24"
           type="number"
-          min="0"
+          min="0.01"
+          step="any"
           max={MAX_ARTBOARD}
           bind:value={h}
           oninput={typedH}
@@ -145,7 +147,7 @@
     {#if mode === "extend"}
       <AnchorGrid {ax} {ay} onchange={(x, y) => ((ax = x), (ay = y))} />
     {/if}
-    {#if refusal}<span class="text-xs text-muted" role="status">{refusal}</span>{/if}
+    <span class="min-h-4 text-xs text-muted" role="status">{refusal ?? ""}</span>
   </div>
   <div class="mt-3 flex flex-col gap-1">
     <span class="section-title">Background</span>

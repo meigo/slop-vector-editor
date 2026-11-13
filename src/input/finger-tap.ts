@@ -20,7 +20,8 @@ export const TAP_MAX_DISTANCE = 15; // px, on either axis
 const DEBOUNCE_MS = 100;
 
 export type FingerTap = {
-  down(id: number, p: Pt, t: number): void;
+  /** Returns how many fingers are down now, this one included. */
+  down(id: number, p: Pt, t: number): number;
   move(id: number, p: Pt): void;
   /** The finger count of a completed tap (2 or 3) on the last lift, else null. */
   up(id: number, t: number): 2 | 3 | null;
@@ -52,6 +53,7 @@ export function createFingerTap(): FingerTap {
       }
       fingers.set(id, { start: p, t });
       max = Math.max(max, fingers.size);
+      return fingers.size;
     },
     move(id, p) {
       const f = fingers.get(id);

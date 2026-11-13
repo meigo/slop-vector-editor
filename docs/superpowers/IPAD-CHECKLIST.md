@@ -131,6 +131,9 @@ polish.
 - [ ] **P2** Number fields: drag sideways to scrub; a vertical swipe on the panel still scrolls.
 - [ ] **P2** Number fields: type a value (no Return), then tap a button (Align, Flip, Undo) — the
   typed value lands first, and the button acts on it.
+- [ ] **P2** The same with a colour's **hex** field (2026-11-14): type a hex (no Return), tap Undo —
+      the hex lands first. And while typing a number, a finger scroll of the Properties panel
+      keeps the field focused and the keyboard up.
 - [ ] **P2** Sidebar: drag its width grip; drag the Layers/Properties divider; collapse and expand
       each panel; Properties opens with the Brush tool active.
 - [ ] **P2** Layers panel: drag rows to reorder and into groups; eye and lock toggles; the trash.

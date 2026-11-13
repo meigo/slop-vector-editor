@@ -120,6 +120,27 @@
     };
   });
 
+  /** A press on another control commits the focused text field FIRST (review 2026-11-14). A field
+   *  commits on blur, and on iPad a tap on a button does not blur it: the button acted and the
+   *  value landed afterwards, on top of it (after an Undo, wiping redo). Only a press on something
+   *  that acts counts — a layer row too: it selects, and the value must not land on the new pick.
+   *  A press that scrolls a panel, or a scrollbar, leaves the field being typed in. The canvas
+   *  blurs on its own press (`Canvas.svelte`), and its text-edit field is skipped. */
+  const ACTING_CONTROL =
+    'button, a[href], select, input, textarea, [role="button"], [role="menuitem"], [role="option"], [role="tab"], [data-row-id]';
+  $effect(() => {
+    const onpress = (e: PointerEvent) => {
+      const field = document.activeElement;
+      if (!isTextField(field) || !(field instanceof HTMLElement)) return;
+      if (field.classList.contains("text-edit-field")) return;
+      const t = e.target;
+      if (!(t instanceof Element) || field.contains(t)) return;
+      if (t.closest(ACTING_CONTROL)) field.blur();
+    };
+    window.addEventListener("pointerdown", onpress, true);
+    return () => window.removeEventListener("pointerdown", onpress, true);
+  });
+
   function isEditable(t: EventTarget | null): boolean {
     return (
       t instanceof HTMLElement &&

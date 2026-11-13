@@ -3803,3 +3803,38 @@ slop-paint's full review (its c07c282) listed four findings in code shared with 
 - Checked: `npm test` 1516; build 0/0; `test:ipad` passes, 28 checks — the new `[sim]` check (two
   fingers spread 10 px each) fails without the fix (zoom 41% → 55%) and passes with it. Not
   checked: real fingers on the iPad (checklist).
+
+## 2026-11-14 — Fixes from the review of the slop-paint ports
+
+A high-effort review of `c1ce1fc..HEAD` (the post-M24 ports, not the whole codebase). Fixed:
+
+- **Trackpad pinch zoom fell behind the fingers.** The ±10 px per-event cap on ctrl-wheel (meant for
+  a mouse notch) also clamped Chromium's and Firefox's trackpad pinch. Only a notch is capped now —
+  `deltaMode` lines/pages or a whole-pixel delta; a pinch's fractional deltas zoom as they come.
+- **The two-finger tap fix could bring an old view back.** The view was saved when the first finger
+  landed, so a finger resting while the view was zoomed by key restored the old zoom. It is now
+  saved when the second finger lands (`fingerTap.down` returns the finger count), which also drops
+  the canvas's second list of touches.
+- **One rule commits a typed field before another control acts** (`App.svelte`, invariant 50): the
+  hex field had the iPad "the button acts before the value lands" bug NumberField was fixed for on
+  2026-10-21; NumberField's own fix blurred on any press, so a finger scroll of the panel committed
+  a half-typed value and dropped the keyboard. Now a press on a button, menu item, field, link or
+  layer row blurs the focused text field first; any other press leaves it. Supersedes the
+  NumberField-local listener of 2026-10-21.
+- **IME:** NumberField and the hex field ignore Enter/Escape while a composition is open, as the
+  rename field and Modal already did.
+- **Document sizes:** W/H in New document and Document settings take `min="0.01" step="any"`, the
+  rule `sizeRefusal` applies (0.5 was `:invalid` and the spinner jumped to 1). The refusal line now
+  always holds its row, so the warning and buttons no longer move while typing (invariant 23).
+- **Graphemes:** `src/text/graphemes.ts` holds the one segmenter the caret and the layer labels
+  share; `titleLabel` stops reading one cluster past 24.
+- `test:ipad`'s drift-tap check now compares the whole view transform (zoom, pan, angle), not just
+  the zoom readout; it still fails with the restore disabled.
+- Not changed: a two-finger contact the tap detector **rejects** (held over 300 ms) keeps whatever
+  zoom it made. Under 15 px of travel that is ambiguous with a small deliberate pinch, and
+  restoring it would undo one; the debounce rejection (a second tap within 100 ms) is not
+  reachable by hand.
+- Checked: `npm test` 1518; build 0/0; lint; `test:ipad` passes. In WebKit at iPad size (dispatched
+  `pointerdown`, so no native blur), a press on the panel background keeps the hex field focused
+  and a press on Undo blurs it, with the typed hex committed. Not checked: a real trackpad pinch
+  in Chrome (unit-tested only), the iPad's own no-blur tap (checklist), a real IME.

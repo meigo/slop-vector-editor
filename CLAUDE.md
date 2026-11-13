@@ -22,7 +22,7 @@ entries supersede earlier ones — mark superseded entries).
   imported `google-fonts.json` other than `loadCatalogue`'s dynamic `import()`
   (`src/text/google-catalogue.ts`). The four bundled fonts are content-hashed `.ttf` assets beside
   them.
-- `npm test` — Vitest, node env, no DOM — 1516 tests in 98 files. Only pure logic is unit-tested.
+- `npm test` — Vitest, node env, no DOM — 1518 tests in 98 files. Only pure logic is unit-tested.
 - `npm run test:ipad` — iPad smoke check (`scripts/ipad-smoke.mjs`, Playwright, ported from
   slop-paint 2026-10-01, extended the same day): the app in WebKit (Safari's engine) at iPad Pro 11
   with touch, in a fresh profile (never the user's autosave) — 28 checks, landscape then portrait.
@@ -150,8 +150,8 @@ every user-visible change.
   routing, which can return early ("ignore", "menu") before the tracking; a second or third finger
   is routed to "pinch" and joins the pinch; undo/redo run after
   `endPointer`, once a pinch has cancelled the first finger's tool action, and after the view is put
-  back to where it was when the first finger landed — the pinch had applied the tap's few px of
-  travel, 2026-11-14).
+  back to where it was when the second finger landed — the pinch had applied the tap's few px of
+  travel, 2026-11-14; `down` returns the finger count for it).
 - `src/state/` — `session.ts` (doc + undo + gesture + saved marker, pure), `history.ts`,
   `viewport.ts` (`View` carries an optional `rotation` — invariant 51 — with `viewMatrix`, `viewAngle`, `rotateAt`, `snappedRotation`, `steppedRotation`; `fitRect` takes a rotation; `pinch` also twists; incl. `revealPan`, the pure smallest pan that brings the caret's rectangle into the visible area, spec M22 §6), `keys.ts`, `commands.ts`, `properties.ts` (style/geometry summaries for the
   properties panel, incl. mixed-value handling), `clipboard.ts` (pure copy text and paste
@@ -172,7 +172,8 @@ every user-visible change.
   `registerFontFile`, `registerGoogleFamily`, `previewFace`, `familyWeights`/`familyHasItalic`/
   `familyLicense`, `outlineText`, the unshaped-script and no-glyph guards; `pathDataOf`/`num` format
   a glyph's path commands by hand — see invariant 40's NaN note), `caretStops` (spec M22 §2: for every index `0…length` a `CaretStop` `{ x, baseline, top, bottom, line }` in
-  the title's own space, from the un-jittered layout), `layout.ts` (pure: pen positions,
+  the title's own space, from the un-jittered layout), `graphemes.ts` (`graphemes` — the one grapheme segmenter, shared by the caret and the layer
+  labels), `layout.ts` (pure: pen positions,
   kerning, letter-spacing, alignment), `edit.ts` (spec M22, pure: `TextEdit`, `CaretStop`, `toCodePoint`/`toUtf16`
   — code points vs the textarea's UTF-16 units — `remapIndex`/`remapOverrides`, `indexAt` (nearest
   stop), `verticalMove` (↑/↓ with a goal x), `wordAt`, `selectionRects`; see invariant 49), `attrs.ts` (pure: the `data-sv-text-*` format, 8/9/11 fields
@@ -1146,6 +1147,12 @@ every user-visible change.
     runs, so ⌘Z or a tool key is not dead after touching one. A handler that consumes a key calls
     `preventDefault()`, and the window handler skips any event already prevented — which is how the
     sidebar grip's arrows no longer also nudge the selection.
+    **A press on another control commits a focused text field first** (`App.svelte`, review
+    2026-11-14): on iPad a tap on a button does not blur the field, so the button ran before the
+    typed value landed. A window capture-phase `pointerdown` blurs the field when the press lands on
+    a button, menu item, field, link or layer row — never on a panel's background or a scrollbar,
+    so scrolling while typing keeps the keyboard up. It replaced NumberField's own listener, and
+    covers the hex field and the title field too. The canvas blurs on its own press.
 
 51. **The view rotates, the page doesn't** (spec M24). `View.rotation` is optional radians, clockwise
     on screen, and **absent means 0** — `rotateAt`/`fitRect` drop the key at zero, so a view that

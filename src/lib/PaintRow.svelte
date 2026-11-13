@@ -94,6 +94,7 @@
     value={hexDraft ?? paint.color}
     oninput={(e) => (hexDraft = e.currentTarget.value)}
     onkeydown={(e) => {
+      if (e.isComposing || e.keyCode === 229) return; // an IME's own Enter/Escape
       if (e.key === "Enter") e.currentTarget.blur();
       if (e.key === "Escape") {
         hexDraft = null;

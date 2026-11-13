@@ -381,7 +381,10 @@ try {
 
   // A tap's fingers may travel up to 15 px, which the pinch applies as it goes; the tap must put
   // the view back (slop-paint review, 2026-11-13).
+  // The artwork's transform carries the whole view: zoom, pan and rotation.
+  const viewAttr = () => canvas.locator(":scope > svg > g[transform]").getAttribute("transform");
   const zt = await zoom();
+  const vt = await viewAttr();
   const spread = [
     { type: "down", id: 60, kind: "touch", x: c.x, y: c.y },
     { type: "down", id: 61, kind: "touch", x: c.x + 60, y: c.y, wait: 15 },
@@ -398,8 +401,8 @@ try {
   await page.waitForTimeout(250);
   const ztAfter = await zoom();
   check(
-    recut && ztAfter === zt && (await objects()) === tapObjs,
-    `[sim] a two-finger tap whose fingers drift a few px undoes and leaves the zoom at ${zt} (${ztAfter})`,
+    recut && ztAfter === zt && (await viewAttr()) === vt && (await objects()) === tapObjs,
+    `[sim] a two-finger tap whose fingers drift a few px undoes and leaves the zoom (${zt}, ${ztAfter}), pan and angle as they were`,
   );
 
   const z0 = await zoom();

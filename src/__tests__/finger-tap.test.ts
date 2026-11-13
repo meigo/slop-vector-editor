@@ -90,4 +90,12 @@ describe("finger taps (ported from slop-paint's touch-gestures.ts)", () => {
     d.move(9, { x: 500, y: 0 });
     expect(d.up(9, 10)).toBeNull();
   });
+
+  it("down reports how many fingers are down", () => {
+    const d = createFingerTap();
+    expect(d.down(1, { x: 0, y: 0 }, 0)).toBe(1);
+    expect(d.down(2, { x: 9, y: 0 }, 10)).toBe(2);
+    d.up(1, 50);
+    expect(d.down(3, { x: 0, y: 0 }, 60)).toBe(2);
+  });
 });

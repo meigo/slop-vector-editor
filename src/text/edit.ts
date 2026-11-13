@@ -1,6 +1,8 @@
 /** Pure helpers for on-canvas text editing (spec M22 §1, §4). Indices are code points unless a
  *  function says UTF-16. */
 
+import { graphemes } from "./graphemes";
+
 export type CaretStop = { x: number; baseline: number; top: number; bottom: number; line: number };
 
 /** A title being edited on the canvas (spec M22 §2). Indices are code points into the raw string,
@@ -108,9 +110,7 @@ function lineOf(stops: readonly CaretStop[]): Map<number, number[]> {
 function graphemeBoundaries(text: string): Set<number> {
   const out = new Set<number>([0]);
   let cp = 0;
-  for (const { segment } of new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(
-    text,
-  )) {
+  for (const segment of graphemes(text)) {
     cp += [...segment].length;
     out.add(cp);
   }
