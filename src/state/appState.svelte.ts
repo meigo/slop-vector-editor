@@ -337,9 +337,17 @@ export const app = new AppState();
 let gestureCancel: (() => void) | null = null;
 let gestureTool: ToolId | null = null;
 
+/** Counts tool gestures, so an async edit can tell one that began after it was issued (and must
+ *  not cancel) from one that was already running (invariant 15). */
+let gestureSerial = 0;
+/** Released when the running tool gesture ends, however it ends. */
+let gestureWaiters: (() => void)[] = [];
+
 export function registerGestureCancel(fn: (() => void) | null, toolId: ToolId | null = null): void {
   gestureCancel = fn;
   gestureTool = fn ? toolId : null;
+  if (fn) gestureSerial += 1;
+  else releaseGestureWaiters();
 }
 
 export function cancelActiveGesture(): void {
@@ -348,6 +356,23 @@ export function cancelActiveGesture(): void {
   gestureTool = null;
   fn?.();
   toolSettle?.();
+  if (fn) releaseGestureWaiters();
+}
+
+function releaseGestureWaiters(): void {
+  const waiters = gestureWaiters;
+  gestureWaiters = [];
+  for (const release of waiters) release();
+}
+
+/** Waits until no tool gesture newer than `serial` is running; true if it had to wait. */
+async function gestureAfter(serial: number): Promise<boolean> {
+  let waited = false;
+  while (gestureCancel && gestureSerial > serial) {
+    waited = true;
+    await new Promise<void>((release) => gestureWaiters.push(release));
+  }
+  return waited;
 }
 
 /** Set once by `tools/context.ts`: drops the active tool's draft without committing it (spec M4b
@@ -1974,15 +1999,17 @@ export function selectedTitle(): PathShape | null {
  *  the "one outline at a time" property the guard exists for, while making the **last** intent the
  *  one that lands. */
 let queuedPatch: Partial<TextMeta> | null = null;
-/** The title the queued patch was meant for. A patch that is still queued when the selection moves
- *  on is dropped, never applied to whatever title is selected by then — a keystroke typed into one
- *  title would otherwise land on the next (spec M22 §3, leaving on a selection change). */
+/** The title the queued patch was meant for, never whatever title is selected when it drains. A
+ *  committing edit lands there if it is still a title; a live keystroke still queued when the
+ *  selection moves on is dropped — its burst's own commit carries the text (spec M22 §3). */
 let queuedTarget: string | null = null;
 
 /** Newest wins, merged — but only for the same title: a patch meant for another title replaces
  *  the queue, or one title's pending change would be applied to the next. */
-function enqueueTitlePatch(patch: Partial<TextMeta>): void {
-  const target = selectedTitle()?.id ?? null;
+function enqueueTitlePatch(
+  patch: Partial<TextMeta>,
+  target: string | null = selectedTitle()?.id ?? null,
+): void {
   queuedPatch =
     queuedPatch !== null && queuedTarget === target ? { ...queuedPatch, ...patch } : { ...patch };
   queuedTarget = target;
@@ -2010,16 +2037,28 @@ let titleQuiet = false;
 /** A character drag is itself the tool gesture. Cancelling it aborts the drag on the first move. */
 let titleKeepGesture = false;
 
-/** Resolves "stale" when the outline was dropped because the document moved while the font
+/** The title `id`, if it still exists and is still a title. */
+function titleById(id: string | null): PathShape | null {
+  const n = id === null ? undefined : findNode(app.doc, id)?.node;
+  return n && n.kind === "path" && n.text ? n : null;
+}
+
+/** Re-outlines title `targetId` — the title that was selected when the edit was MADE, never
+ *  whatever is selected when the font resolves (review 2026-11-14): a number field commits on the
+ *  blur a canvas press causes, and that press's `down` (selecting another object, starting a drag)
+ *  runs before the load does.
+ *
+ *  Resolves "stale" when the outline was dropped because the document moved while the font
  *  loaded: a patch queued behind it was made against that same moved document. */
 async function reshapeTitle(
+  targetId: string | null,
   patch: Partial<TextMeta>,
   quiet = false,
   keepGesture = false,
   caret?: number,
 ): Promise<"stale" | undefined> {
   if (titleRunning) {
-    enqueueTitlePatch(patch);
+    enqueueTitlePatch(patch, targetId);
     // A burst that ends on a live keystroke must stay quiet when it drains, and one that ends on
     // the commit must not — so the flag follows the newest arrival, like the patch itself.
     titleQuiet = quiet;
@@ -2028,7 +2067,10 @@ async function reshapeTitle(
     return;
   }
   if (!keepGesture) cancelActiveGesture();
-  const target = selectedTitle();
+  // A tool gesture registered after this point began after the edit was made: it is waited for,
+  // not cancelled (below).
+  const issued = gestureSerial;
+  const target = titleById(targetId);
   if (!target?.text) return;
   const meta = withFace({
     ...target.text,
@@ -2063,45 +2105,64 @@ async function reshapeTitle(
   const id = target.id;
   titleRunning = true;
   let noGlyphs = false;
-  const subpaths = await withFont(
-    meta,
-    (f) => {
-      noGlyphs = noGlyphsFor(f, meta.text);
-      return noGlyphs ? [] : outlineText(f, meta);
-    },
-    quiet,
-  ).finally(() => {
+  let subpaths: Subpath[] | null;
+  try {
+    subpaths = await withFont(
+      meta,
+      (f) => {
+        noGlyphs = noGlyphsFor(f, meta.text);
+        return noGlyphs ? [] : outlineText(f, meta);
+      },
+      quiet,
+    );
+    if (!subpaths) return;
+    if (noGlyphs) {
+      if (!quiet) notify("error", "This font has no letters for that text.");
+      return;
+    }
+    // A live keystroke still follows the selection (invariant 49): when it moved, the burst's own
+    // commit (`endTextEdit`, the panel field's blur) writes the whole text and reports, so the
+    // keystroke is dropped quietly. A committing edit lands on its own title whatever is selected.
+    if (app.doc !== before || (quiet && app.selection !== beforeSel)) {
+      if (!quiet) notify("info", "The document changed while the font loaded — try that again.");
+      // Only a moved DOCUMENT takes the queue with it (review M8). A moved selection alone does
+      // not: a patch queued for the newly selected title is still good, and the drain's target
+      // check drops a keystroke meant for the old title.
+      return app.doc !== before ? "stale" : undefined;
+    }
+    if (subpaths.length === 0) {
+      // The importer drops a path with no subpaths (the M2 constraint), so an empty title may not
+      // be written. The old outlines stay until there is something to replace them with.
+      if (!quiet) notify("info", "A title needs at least one character.");
+      return;
+    }
+    // A tool gesture begun after the edit was made — the very press whose blur committed it — is
+    // not cancelled: it is waited for. Writing under it would not work either, since it commits
+    // from its own base (invariant 15) and would wipe the edit on its next move. Once it ends, the
+    // edit lands as its own undo step, provided the title's text is still what it was made from
+    // (the drag may have moved the title; that is kept).
+    if (!keepGesture && (await gestureAfter(issued))) {
+      const now = titleById(id);
+      if (now?.text !== target.text || (quiet && selectedTitle()?.id !== id)) {
+        if (!quiet) notify("info", "The title changed while the font loaded — try that again.");
+        return "stale";
+      }
+    }
+  } finally {
     titleRunning = false;
-  });
-  if (!subpaths) return;
-  if (noGlyphs) {
-    if (!quiet) notify("error", "This font has no letters for that text.");
-    return;
-  }
-  if (app.doc !== before || app.selection !== beforeSel) {
-    // Quiet for a live keystroke, like the queued drop in `reshapeTitleDraining`: the burst's own
-    // commit (`endTextEdit`, the panel field's blur) writes the whole text and reports.
-    if (!quiet) notify("info", "The selection changed while the font loaded — try that again.");
-    // Only a moved DOCUMENT takes the queue with it (review M8). A moved selection alone does not:
-    // a patch queued for the newly selected title is still good, and the drain's target check
-    // drops one meant for the old title.
-    return app.doc !== before ? "stale" : undefined;
-  }
-  if (subpaths.length === 0) {
-    // The importer drops a path with no subpaths (the M2 constraint), so an empty title may not
-    // be written. The old outlines stay until there is something to replace them with.
-    if (!quiet) notify("info", "A title needs at least one character.");
-    return;
   }
   if (!keepGesture) cancelActiveGesture();
   // The picked character follows its letter only once the edit is accepted: moved before the
-  // checks above, every refused keystroke shifted it again (1→2→4→6→null).
-  if (patch.text !== undefined && app.charSel !== null && app.textEdit?.id !== id) {
-    // In a canvas session `charSel` is derived from the field's selection, which is already in
-    // the new text: remapping it again moved it onto the neighbour (review L2).
-    app.charSel = remapIndex(target.text.text, meta.text, app.charSel, caret);
+  // checks above, every refused keystroke shifted it again (1→2→4→6→null). It belongs to the
+  // selected title, which may no longer be this one.
+  if (selectedTitle()?.id === id) {
+    if (patch.text !== undefined && app.charSel !== null && app.textEdit?.id !== id) {
+      // In a canvas session `charSel` is derived from the field's selection, which is already in
+      // the new text: remapping it again moved it onto the neighbour (review L2).
+      app.charSel = remapIndex(target.text.text, meta.text, app.charSel, caret);
+    }
+    if (app.charSel !== null && app.charSel >= len) app.charSel = null;
   }
-  if (app.charSel !== null && app.charSel >= len) app.charSel = null;
   commitDoc(
     mapNodes(app.doc, [id], (n) => (n.kind === "path" ? { ...n, subpaths, text: meta } : n)),
   );
@@ -2153,15 +2214,15 @@ export function titleInFlight(): Promise<void> {
 async function drainTitleQueue(): Promise<void> {
   while (queuedPatch !== null && !titleRunning) {
     const next = queuedPatch;
+    const target = queuedTarget;
     queuedPatch = null;
-    if (queuedTarget !== (selectedTitle()?.id ?? null)) {
-      // Said out loud like the in-flight case, except for a live keystroke (quiet): the burst's
-      // own commit reports.
-      if (!titleQuiet)
-        notify("info", "The selection changed while the font loaded — try that again.");
+    // A live keystroke is dropped once the selection has moved on (its burst's own commit
+    // reports); a committing edit goes to its own title unless that is no longer a title.
+    if (titleQuiet ? target !== (selectedTitle()?.id ?? null) : !titleById(target)) {
+      if (!titleQuiet) notify("info", "The title changed while the font loaded — try that again.");
       break;
     }
-    if ((await reshapeTitle(next, titleQuiet, titleKeepGesture, titleCaret)) === "stale") {
+    if ((await reshapeTitle(target, next, titleQuiet, titleKeepGesture, titleCaret)) === "stale") {
       dropTitleQueue();
       break;
     }
@@ -2185,9 +2246,12 @@ function reshapeTitleDraining(
   titleQuiet = quiet;
   titleKeepGesture = keepGesture;
   titleCaret = caret;
+  // The title the edit is made for is captured now, not when the font resolves.
+  const target = selectedTitle()?.id ?? null;
   const work = (async () => {
-    if ((await reshapeTitle(patch, quiet, keepGesture, caret)) === "stale") dropTitleQueue();
-    else await drainTitleQueue();
+    if ((await reshapeTitle(target, patch, quiet, keepGesture, caret)) === "stale") {
+      dropTitleQueue();
+    } else await drainTitleQueue();
   })().finally(() => {
     if (titleWork === work) titleWork = null;
   });
