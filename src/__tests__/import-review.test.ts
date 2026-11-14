@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseSvg } from "../svg/parse";
+import { serializeDoc } from "../svg/serialize";
 import { parseXml } from "../svg/xml";
 
 /** Review findings on the importer (2026-11-14). */
@@ -141,6 +142,50 @@ describe("path data out of range", () => {
 
   it("does not report a path cut short by a syntax error (a browser draws the same)", () => {
     expect(parseSvg(svg('<path d="M0 0 L10 10 L x"/>')).dropped).toEqual([]);
+  });
+});
+
+describe("native means our own export, unchanged", () => {
+  const own = serializeDoc(
+    parseSvg(
+      svg(
+        '<defs><linearGradient id="g"><stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/></linearGradient></defs>' +
+          '<g><path d="M0 0 L5 5 L0 5 Z" fill="url(#g)"/><rect width="3" height="3"/><ellipse rx="2" ry="2"/></g>',
+      ),
+    ).doc,
+  );
+
+  it("keeps our own export native", () => {
+    const r = parseSvg(own);
+    expect(r.native).toBe(true);
+    expect(r.dropped).toEqual([]);
+  });
+
+  it("is not native once another editor has added what Save would write away", () => {
+    const edits: [string, string][] = [
+      ["<title>", own.replace('data-sv-version="1">', 'data-sv-version="1"><title>Logo</title>')],
+      ["<metadata>", own.replace('data-sv-version="1">', 'data-sv-version="1"><metadata/>')],
+      ["an element id", own.replace("<path ", '<path id="path1" ')],
+      [
+        "sodipodi:namedview",
+        own.replace('data-sv-version="1">', 'data-sv-version="1"><sodipodi:namedview/>'),
+      ],
+      ["a namespace declaration", own.replace("<svg ", '<svg xmlns:xlink="http://x" ')],
+      ["an editor attribute", own.replace("<path ", '<path inkscape:path-effect="#e" ')],
+      [
+        "an unused gradient",
+        own.replace(
+          "<defs>",
+          '<defs><linearGradient id="spare" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="1" y2="0"/>',
+        ),
+      ],
+      ["text", own.replace("<path ", "hello<path ")],
+      ["a newer version", own.replace('data-sv-version="1"', 'data-sv-version="2"')],
+    ];
+    for (const [what, text] of edits) {
+      expect(text, what).not.toBe(own);
+      expect(parseSvg(text).native, what).toBe(false);
+    }
   });
 });
 

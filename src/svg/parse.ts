@@ -30,13 +30,14 @@ import { fmt } from "./fmt";
 import { collectServers, foldLinear, foldRadial, resolveServer } from "./gradient-import";
 import { applyNodeTypes, parsePathData } from "./pathdata";
 import { parseTransform } from "./transform";
+import { isNativeFormat } from "./native";
 import { parseXml, type XmlElement } from "./xml";
 
 export class SvgError extends Error {}
 
 /** `dropped` lists unsupported content, in the order first seen. `native` is true only when the
- *  root `<svg>` carries `data-sv-version` (our own export format) — callers use it to decide
- *  whether re-saving in place is safe. */
+ *  file is our own export format, at our version, with nothing our export doesn't write
+ *  (`isNativeFormat`) — callers use it to decide whether re-saving in place is safe. */
 export type ParseResult = { doc: Doc; dropped: string[]; native: boolean };
 
 /** Spec M15 §4: a `url(#…)` paint travels through inheritance unresolved, because SVG resolves
@@ -806,6 +807,6 @@ export function parseSvg(src: string): ParseResult {
   return {
     doc: { version: DOC_VERSION, artboard: { w, h, background }, layers, nextId: next },
     dropped,
-    native: root.attrs["data-sv-version"] !== undefined,
+    native: isNativeFormat(root),
   };
 }
