@@ -17,6 +17,9 @@ import {
   enablePaint,
   flattenTransform,
   rotateNodes,
+  setNodeHidden,
+  setNodeLocked,
+  setNodeOpacity,
   setPolygon,
   setRectRadius,
   setStyle,
@@ -488,5 +491,47 @@ describe("paintKey / isAfter", () => {
 
   it("is false for a key compared with itself", () => {
     expect(isAfter(paintKey(0, [1]), paintKey(0, [1]))).toBe(false);
+  });
+});
+
+describe("mapNodes with a group and its own child both selected (review, 2026-11-14)", () => {
+  // The layers panel can select a group and a node inside it at once.
+  const d = doc([{ children: [group("g", [rect("p"), rect("q")])] }]);
+  const at = (out: Doc, id: string) => findNode(out, id)!.node;
+
+  it("still reaches the child when the edit leaves the group itself alone", () => {
+    const out = mapNodes(d, ["g", "p"], (n) => (n.kind === "rect" ? { ...n, rx: 2 } : n));
+    expect(at(out, "p")).toMatchObject({ rx: 2 });
+    expect(at(out, "q")).toBe(at(d, "q"));
+  });
+
+  it("does not edit inside a group it replaced (a move moves the child once)", () => {
+    const out = translateNodes(d, ["g", "p"], 5, 0);
+    expect(at(out, "g").transform).toEqual(translate(5, 0));
+    expect(at(out, "p").transform).toEqual(IDENTITY);
+  });
+
+  it("keeps the same document when nothing changes anywhere", () => {
+    expect(mapNodes(d, ["g", "p"], (n) => n)).toBe(d);
+  });
+
+  it("Convert to path and the rect radius reach the selected child", () => {
+    expect(at(convertToPath(d, ["g", "p"]), "p").kind).toBe("path");
+    expect(at(setRectRadius(d, ["g", "p"], 3), "p")).toMatchObject({ rx: 3 });
+  });
+
+  it("opacity, hide and lock apply to each selected node, group and child alike", () => {
+    const o = setNodeOpacity(d, ["g", "p"], 0.5);
+    expect(at(o, "g")).toMatchObject({ opacity: 0.5 });
+    expect((at(o, "p") as RectShape).style.opacity).toBe(0.5);
+    const h = setNodeHidden(d, ["g", "p"], true);
+    expect(at(h, "g").hidden).toBe(true);
+    expect(at(h, "p").hidden).toBe(true);
+    const shown = setNodeHidden(h, ["g", "p"], false);
+    expect(at(shown, "g").hidden).toBeUndefined();
+    expect(at(shown, "p").hidden).toBeUndefined();
+    const l = setNodeLocked(d, ["g", "p"], true);
+    expect(at(l, "p").locked).toBe(true);
+    expect(setNodeLocked(l, ["g", "p"], true)).toBe(l);
   });
 });

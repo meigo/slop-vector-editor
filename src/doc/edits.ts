@@ -268,10 +268,23 @@ export function flattenTransform(doc: Doc, ids: readonly string[]): Doc {
   );
 }
 
+/** `mapNodes` repeated until nothing changes, for an edit that SETS a node's own property
+ *  (opacity, a flag) and so is idempotent: a group and its own child can both be selected, and each
+ *  must get the value, but `mapNodes` skips the inside of a group it changed. The next pass finds
+ *  that group already set — unchanged, so descended — and reaches the child. One pass per level of
+ *  selected-inside-selected nesting, plus one that changes nothing. */
+function mapEach(doc: Doc, ids: readonly string[], fn: (n: Node) => Node): Doc {
+  for (let d = doc; ;) {
+    const next = mapNodes(d, ids, fn);
+    if (next === d) return d;
+    d = next;
+  }
+}
+
 /** Spec (M3b) §7. Opacity of the selected nodes themselves: a group's own opacity, or a shape's
  *  style opacity. A group's children are left alone, so its opacity keeps its meaning. */
 export function setNodeOpacity(doc: Doc, ids: readonly string[], value: number): Doc {
-  return mapNodes(doc, ids, (n) => {
+  return mapEach(doc, ids, (n) => {
     if (n.kind === "group") return n.opacity === value ? n : { ...n, opacity: value };
     return n.style.opacity === value ? n : { ...n, style: { ...n.style, opacity: value } };
   });
@@ -303,7 +316,7 @@ export function insertNodes(
 /** Spec M9 §3. Turning a flag off deletes the key, so a node hidden and shown again is structurally
  *  identical to one that never was, and still saves byte-identically. */
 function setFlag(doc: Doc, ids: readonly string[], key: "hidden" | "locked", on: boolean): Doc {
-  return mapNodes(doc, ids, (n) => {
+  return mapEach(doc, ids, (n) => {
     if (on) return n[key] === true ? n : { ...n, [key]: true };
     if (n[key] === undefined) return n;
     const next = { ...n };

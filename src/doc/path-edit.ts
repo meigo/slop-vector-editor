@@ -105,6 +105,25 @@ export function moveHandle(
   return withSubpaths(path, subpaths, true);
 }
 
+/** A split shortens one handle of each neighbour, so a `symmetric` one no longer mirrors: keep it
+ *  as `smooth` (its handles stay collinear), or the next drag of its other handle would snap this
+ *  one to the same length and reshape the segment the split just made. Illustrator and Inkscape
+ *  do the same. A node whose handles still mirror keeps its type. */
+function unmirrored(n: PathNode): PathNode {
+  if (n.type !== "symmetric") return n;
+  const mirrored =
+    n.in !== null &&
+    n.out !== null &&
+    same(
+      { x: n.in.x + n.out.x, y: n.in.y + n.out.y },
+      {
+        x: 2 * n.p.x,
+        y: 2 * n.p.y,
+      },
+    );
+  return mirrored || (n.in === null && n.out === null) ? n : { ...n, type: "smooth" };
+}
+
 /** Splits the segment that starts at node `seg` at `t`, leaving the outline where it was. */
 export function insertNode(
   path: PathShape,
@@ -126,14 +145,14 @@ export function insertNode(
   let tail: PathNode;
   if (cubic) {
     const [first, second] = splitCubic(cubic, t);
-    head = { ...a, out: same(first[1], a.p) ? null : first[1] };
+    head = unmirrored({ ...a, out: same(first[1], a.p) ? null : first[1] });
     mid = {
       p: first[3],
       in: same(first[2], first[3]) ? null : first[2],
       out: same(second[1], first[3]) ? null : second[1],
       type: "smooth",
     };
-    tail = { ...b, in: same(second[2], b.p) ? null : second[2] };
+    tail = unmirrored({ ...b, in: same(second[2], b.p) ? null : second[2] });
   } else {
     head = a;
     mid = {

@@ -147,6 +147,36 @@ describe("insertNode", () => {
     expect(n.out).toBeNull();
   });
 
+  it("demotes a symmetric neighbour whose handles the split made unequal, so a later drag cannot jump", () => {
+    const sym = (x: number, d: number): Subpath["nodes"][number] => ({
+      p: { x, y: 0 },
+      in: { x: x - d, y: d },
+      out: { x: x + d, y: -d },
+      type: "symmetric",
+    });
+    const p = path({ closed: false, nodes: [sym(0, 10), sym(100, 10), sym(200, 10)] });
+    const r = insertNode(p, 0, 0, 0.25);
+    const [head, , tail, untouched] = r.path.subpaths[0].nodes;
+    expect(head.type).toBe("smooth");
+    expect(tail.type).toBe("smooth");
+    expect(untouched.type).toBe("symmetric");
+    // Lengthen the head's untouched `in` along its own line: its `out` — the split segment's
+    // handle — must stay where the split put it, not jump to the new length.
+    const moved = moveHandle(r.path, { sub: 0, i: 0 }, "in", { x: -20, y: 20 }, false);
+    expect(moved.subpaths[0].nodes[0].out!.x).toBeCloseTo(head.out!.x, 9);
+    expect(moved.subpaths[0].nodes[0].out!.y).toBeCloseTo(head.out!.y, 9);
+  });
+
+  it("keeps a symmetric neighbour symmetric when the split leaves its handles mirrored", () => {
+    // Its out-handle is null; the split leaves it null, so nothing about it changed.
+    const p = path({
+      closed: false,
+      nodes: [corner(0, 0), { p: { x: 10, y: 0 }, in: null, out: null, type: "symmetric" }],
+    });
+    const r = insertNode(p, 0, 0, 0.5);
+    expect(r.path.subpaths[0].nodes[2].type).toBe("symmetric");
+  });
+
   it("splits a closed subpath's last segment", () => {
     const p = path({ closed: true, nodes: [corner(0, 0), corner(10, 0), corner(10, 10)] });
     const r = insertNode(p, 0, 2, 0.5);
