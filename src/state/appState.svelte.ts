@@ -571,6 +571,20 @@ export function finishCharDrag(): void {
   });
 }
 
+/** A tool's own `beginGesture` (through `ToolContext`). Inside the canvas text session it joins
+ *  the typing bracket, so a character drag stays part of the session's one undo step (invariant
+ *  49). The panel field's bracket is different: the press that began this gesture blurred that
+ *  field, so its burst is over, but the field closes the bracket only after awaiting its commit —
+ *  joining it let that late close end this drag partway, and every later move became an undo step
+ *  of its own. The typing bracket is closed now, and the tool gets one of its own. */
+export function beginToolGesture(): void {
+  if (insideTyping() && !app.textEdit) {
+    titleTyping = false;
+    endDocGesture();
+  }
+  beginDocGesture();
+}
+
 /** A tool's own `endGesture` (through `ToolContext`). A tool gesture inside the typing bracket —
  *  a character drag while editing on the canvas — opened nothing (`beginDocGesture` inside an open
  *  gesture is a no-op), so it must not close the bracket that the typing session owns. */
@@ -2586,11 +2600,14 @@ function insideTyping(): boolean {
   return titleTyping && app.session.gestureBase !== null && gestureEpoch === titleTypingEpoch;
 }
 
-/** Closes the bracket now — after an awaited commit, or when a leave must not wait. */
+/** Closes the bracket now — after an awaited commit, or when a leave must not wait. Only the
+ *  bracket typing opened: one something else opened since (a tool's, a panel drag's) is its
+ *  owner's to close, as `endToolGesture` and `endUiGesture` already respect. */
 export function endTitleTyping(): void {
   if (!titleTyping) return;
+  const inside = insideTyping();
   titleTyping = false;
-  endDocGesture();
+  if (inside) endDocGesture();
 }
 
 /** Closes the bracket once the outline drain settles, and only if no newer gesture began meanwhile
