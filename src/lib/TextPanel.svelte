@@ -21,6 +21,7 @@
     setTitleText,
     typeTitleText,
   } from "../state/appState.svelte";
+  import { MAX_TEXT_NUM } from "../text/attrs";
   import { toCodePoint } from "../text/edit";
   import { familyHasItalic, familyWeights, fontAvailable, fontChoices } from "../text/font";
   import {
@@ -388,12 +389,15 @@
     </div>
   </div>
 
+  <!-- Size and Spacing stop at the bound `parseTextOpts` reads back: past it a title saved but
+       reopened as a plain path, its text lost. -->
   <NumberField
     onlivestart={beginUiGesture}
     onliveend={finishCharDrag}
     label="Size"
     value={meta.size}
     min={1}
+    max={MAX_TEXT_NUM}
     onchange={(v) => ready && void setTitleOpts({ size: v })}
   />
   <NumberField
@@ -401,6 +405,8 @@
     onliveend={finishCharDrag}
     label="Spacing"
     value={meta.letterSpacing}
+    min={-MAX_TEXT_NUM}
+    max={MAX_TEXT_NUM}
     onchange={(v) => ready && void setTitleOpts({ letterSpacing: v })}
   />
   <NumberField
