@@ -270,6 +270,36 @@ describe("Warp tool (spec M14 §5)", () => {
     expect(findNode(state.session.doc, "a")!.node.kind).toBe("path");
   });
 
+  /** Review 2026-11: a tap a few px off a knob snapped it to the pointer and baked the warp, so
+   *  live shapes became paths for a click. */
+  it("a tap a little off a corner or handle changes nothing", () => {
+    const { ctx, state, tool } = setup(["a"]);
+    tool.activate!(ctx);
+    const before = state.session.doc;
+    const h = identityCage(BOX_A).edges[1][0];
+    for (const [x, y] of [
+      [103, 52],
+      [h.x + 3, h.y - 3],
+    ]) {
+      tool.down(ctx, ev(x, y));
+      tool.move(ctx, ev(x + 1, y));
+      tool.up(ctx, ev(x + 1, y));
+    }
+    expect(state.session.doc).toBe(before);
+    expect(state.session.gestureBase).toBeNull();
+    expect(state.overlay).toEqual({ kind: "cage", cage: identityCage(BOX_A) });
+    expect(tool.keydown!(ctx, "enter")).toBe(false);
+  });
+
+  it("a handle grabbed off-centre moves by the drag, not to the pointer", () => {
+    const { ctx, state, tool } = setup(["a"]);
+    tool.activate!(ctx);
+    const h = identityCage(BOX_A).edges[1][0];
+    drag(tool, ctx, [h.x + 3, h.y + 2], [h.x + 13, h.y + 2]);
+    const cage = (state.overlay as { kind: "cage"; cage: Cage }).cage;
+    expect(cage.edges[1][0]).toEqual({ x: h.x + 10, y: h.y });
+  });
+
   /** Review 2026-11: the first finger of a pinch reaches the tool before the second makes it a
    *  pinch; its cancel must leave the warp pending and the selection as it was. */
   it("a cancelled press away from the cage commits nothing and selects nothing", () => {
@@ -414,7 +444,7 @@ describe("cage handles (spec M14 §5, plan rulings 4–5)", () => {
     expect(moved(3)).toEqual(["2.0", "3.1"]);
   });
 
-  it("moving a handle sets it alone", () => {
+  it("moving a handle moves it alone, by the drag", () => {
     const c = identityCage(BOX_A);
     const m = moveCagePart(
       c,
@@ -422,7 +452,7 @@ describe("cage handles (spec M14 §5, plan rulings 4–5)", () => {
       { x: -20, y: 40 },
       { x: 0, y: 33 },
     );
-    expect(m.edges[3][1]).toEqual({ x: -20, y: 40 });
+    expect(m.edges[3][1]).toEqual({ x: c.edges[3][1].x - 20, y: c.edges[3][1].y + 7 });
     expect(m.edges[3][0]).toEqual(c.edges[3][0]);
     expect(m.corners).toEqual(c.corners);
   });

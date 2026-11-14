@@ -73,17 +73,19 @@ export function pickCage(cage: Cage, p: Vec, tol: number): CagePart | null {
 }
 
 /** Plan ruling 4: a corner moves by `to − from` and carries its two adjacent near handles by the
- *  same delta; a handle is set to `to` alone. Returns a new cage; `cage` is untouched. */
+ *  same delta; a handle moves by it alone. Both move by the delta rather than to the pointer, so
+ *  a knob grabbed a few px off its centre does not jump (review 2026-11). Returns a new cage;
+ *  `cage` is untouched. */
 export function moveCagePart(cage: Cage, part: CagePart, to: Vec, from: Vec): Cage {
   const edges = cage.edges.map((e): [Vec, Vec] => [e[0], e[1]]);
   const asEdges = (): Cage["edges"] => [edges[0], edges[1], edges[2], edges[3]];
-  if (part.kind === "handle") {
-    edges[part.edge][part.j] = to;
-    return { corners: cage.corners, edges: asEdges() };
-  }
   const dx = to.x - from.x,
     dy = to.y - from.y;
   const shift = (v: Vec): Vec => ({ x: v.x + dx, y: v.y + dy });
+  if (part.kind === "handle") {
+    edges[part.edge][part.j] = shift(edges[part.edge][part.j]);
+    return { corners: cage.corners, edges: asEdges() };
+  }
   for (const [edge, j] of CORNER_HANDLES[part.i]) edges[edge][j] = shift(edges[edge][j]);
   const corners = [...cage.corners] as [Vec, Vec, Vec, Vec];
   corners[part.i] = shift(corners[part.i]);

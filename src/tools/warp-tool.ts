@@ -7,7 +7,7 @@ import { identityCage, type Cage } from "../geom/warp";
 import { handleCorner, moveCagePart, pickCage, type CagePart } from "./cage-handles";
 import { selectionBounds } from "./frame";
 import { constrain45 } from "./shape-tools";
-import { pointerTolerance, type Tool, type ToolContext, type ToolEvent } from "./tool";
+import { movedEnough, pointerTolerance, type Tool, type ToolContext, type ToolEvent } from "./tool";
 
 /** Spec M14 §5 as amended by the plan's controller rulings: bends the selection through a
  *  12-point Coons cage and bakes the result into the document.
@@ -18,10 +18,12 @@ import { pointerTolerance, type Tool, type ToolContext, type ToolEvent } from ".
  *  |                            | degenerate selection stays in the tool with an info notice      |
  *  |                            | (ruling 3). No gesture bracket yet.                             |
  *  | press on a corner/handle   | Corners before handles, nearest within `pointerTolerance / zoom`|
- *  |                            | (ruling 5). The FIRST drag of a cage opens the bracket and      |
- *  |                            | records `base` (ruling 2).                                      |
+ *  |                            | (ruling 5). The FIRST drag of a cage — past `MIN_DRAG_PX` on    |
+ *  |                            | screen; a tap changes nothing — opens the bracket and records   |
+ *  |                            | `base` (ruling 2).                                              |
  *  | drag                       | A corner carries its two near handles; a handle moves alone     |
- *  |                            | (ruling 4). Shift: 45° — a handle about its corner, a corner    |
+ *  |                            | (ruling 4); both by the drag, keeping the grab offset. Shift:   |
+ *  |                            | 45° — a handle about its corner, a corner                       |
  *  |                            | about where the drag started. Every frame commits               |
  *  |                            | `warpNodes(base, …)` — never from the current doc (inv. 15).    |
  *  | press anywhere else        | On its lift: applies the warp, then selects what is under the   |
@@ -62,7 +64,9 @@ type Session = {
   seededOn: Doc | null;
 };
 
-type Drag = { part: CagePart; start: Vec; startCage: Cage };
+/** `press` is the pointer-down; nothing changes until it has moved `MIN_DRAG_PX` on screen, so a
+ *  tap on a knob neither bakes the warp nor opens the bracket. */
+type Drag = { part: CagePart; start: Vec; startCage: Cage; press: Vec; dragging: boolean };
 
 export function createWarpTool(): Tool {
   let session: Session | null = null;
@@ -108,13 +112,31 @@ export function createWarpTool(): Tool {
   }
 
   function apply(ctx: ToolContext, e: ToolEvent): void {
-    if (!session?.base || !drag) return;
+    if (!session || !drag) return;
     const d = drag;
+    if (!d.dragging) {
+      if (!movedEnough(d.press, e.screen)) return;
+      d.dragging = true;
+      if (session.base === null) {
+        session.base = ctx.doc();
+        ctx.beginGesture();
+      }
+    }
+    if (!session.base) return;
     let to = e.doc;
     if (e.mods.shift) {
-      const pivot =
-        d.part.kind === "handle" ? handleCorner(d.startCage, d.part.edge, d.part.j) : d.start;
-      to = constrain45(pivot, e.doc);
+      if (d.part.kind === "handle") {
+        // The handle, not the pointer, turns about its corner: constrain where the handle lands
+        // (its start plus the drag), then hand back the pointer that puts it there.
+        const h = d.startCage.edges[d.part.edge][d.part.j];
+        const at = constrain45(handleCorner(d.startCage, d.part.edge, d.part.j), {
+          x: h.x + e.doc.x - d.start.x,
+          y: h.y + e.doc.y - d.start.y,
+        });
+        to = { x: d.start.x + at.x - h.x, y: d.start.y + at.y - h.y };
+      } else {
+        to = constrain45(d.start, e.doc);
+      }
     }
     session.cage = moveCagePart(d.startCage, d.part, to, d.start);
     ctx.setOverlay({ kind: "cage", cage: session.cage });
@@ -141,11 +163,8 @@ export function createWarpTool(): Tool {
       fresh(ctx, false);
       const part = session ? pickCage(session.cage, e.doc, tol) : null;
       if (session && part) {
-        if (session.base === null) {
-          session.base = ctx.doc();
-          ctx.beginGesture();
-        }
-        drag = { part, start: e.doc, startCage: session.cage };
+        // The bracket opens on the first real drag (`apply`), not on the press.
+        drag = { part, start: e.doc, startCage: session.cage, press: e.screen, dragging: false };
         return;
       }
       // Applied on the lift: the first finger of a pinch reaches the tool before the second makes
