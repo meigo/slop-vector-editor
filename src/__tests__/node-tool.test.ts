@@ -84,6 +84,57 @@ describe("node tool: picking", () => {
   });
 });
 
+/** Review 2026-11: the first finger of a pinch reaches the tool before the second makes it a
+ *  pinch, and the canvas then cancels it. What its press changed must come back, as with the
+ *  select tool (review M3). */
+describe("node tool: a cancelled press changes nothing", () => {
+  const editing = () => {
+    const f = fakeContext(doc());
+    f.state.selection = ["p"];
+    f.state.nodeTarget = "p";
+    f.state.nodeSel = [{ sub: 0, i: 0 }];
+    return f;
+  };
+
+  it("on empty canvas: the node selection the marquee cleared comes back", () => {
+    const { ctx, state } = editing();
+    const tool = createNodeTool();
+    tool.down(ctx, ev(250, 150, {}, "touch"));
+    tool.cancel(ctx);
+    expect(state.nodeTarget).toBe("p");
+    expect(state.nodeSel).toEqual([{ sub: 0, i: 0 }]);
+  });
+
+  it("on another object: the target and the selection come back", () => {
+    const { ctx, state } = editing();
+    const tool = createNodeTool();
+    tool.down(ctx, ev(120, 20, {}, "touch"));
+    expect(state.selection).toEqual(["r"]);
+    tool.cancel(ctx);
+    expect(state.selection).toEqual(["p"]);
+    expect(state.nodeTarget).toBe("p");
+    expect(state.nodeSel).toEqual([{ sub: 0, i: 0 }]);
+  });
+
+  it("on an unselected node: the node selection comes back", () => {
+    const { ctx, state } = editing();
+    const tool = createNodeTool();
+    tool.down(ctx, ev(40, 0, {}, "touch"));
+    expect(state.nodeSel).toEqual([{ sub: 0, i: 1 }]);
+    tool.cancel(ctx);
+    expect(state.nodeSel).toEqual([{ sub: 0, i: 0 }]);
+  });
+
+  it("a finished press is not rolled back by a later cancel", () => {
+    const { ctx, state } = editing();
+    const tool = createNodeTool();
+    tool.down(ctx, ev(40, 0));
+    tool.up(ctx, ev(40, 0));
+    tool.cancel(ctx);
+    expect(state.nodeSel).toEqual([{ sub: 0, i: 1 }]);
+  });
+});
+
 describe("node tool: editing", () => {
   const curvedPath = (): PathShape => ({
     kind: "path",

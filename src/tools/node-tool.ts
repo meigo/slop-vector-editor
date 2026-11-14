@@ -186,20 +186,45 @@ function applyMove(
   }
 }
 
+/** What a press may change before it knows whether it is a click: restored when the press is
+ *  cancelled (a pinch's first finger), as the select tool restores its own (review M3). */
+type Snapshot = {
+  selection: readonly string[];
+  nodeTarget: string | null;
+  nodeSel: readonly NodeRef[];
+};
+
+function snapshot(ctx: ToolContext): Snapshot {
+  return { selection: ctx.selection(), nodeTarget: ctx.nodeTarget(), nodeSel: ctx.nodeSel() };
+}
+
+function restore(ctx: ToolContext, s: Snapshot): void {
+  if (ctx.selection() !== s.selection) ctx.setSelection(s.selection);
+  // Setting the target clears the node selection, so the node selection goes back after it.
+  if (ctx.nodeTarget() !== s.nodeTarget) ctx.setNodeTarget(s.nodeTarget);
+  if (ctx.nodeSel() !== s.nodeSel) ctx.setNodeSel(s.nodeSel);
+}
+
 export function createNodeTool(): Tool {
   let mode: Mode | null = null;
   let lastTap: Tap | null = null;
+  /** The state before the current press, until its pointer-up. */
+  let pressStart: Snapshot | null = null;
 
   function cancelMode(ctx: ToolContext): void {
     const m = mode;
+    const s = pressStart;
     mode = null;
-    if (!m) return;
+    pressStart = null;
+    if (m) cancelGesture(ctx, m);
+    if (s) restore(ctx, s);
+  }
+
+  function cancelGesture(ctx: ToolContext, m: Mode): void {
     ctx.setOverlay(null);
     if (m.kind === "nodes" || m.kind === "handle") {
       ctx.commit(m.base);
       ctx.endGesture();
-    } else if (m.kind === "marquee") {
-      ctx.setNodeSel(m.base);
     }
   }
 
@@ -218,6 +243,7 @@ export function createNodeTool(): Tool {
 
     down(ctx, e) {
       cancelMode(ctx);
+      pressStart = snapshot(ctx);
       const t = targetOf(ctx);
       if (!t) {
         pickTarget(ctx, e);
@@ -242,6 +268,9 @@ export function createNodeTool(): Tool {
       const second = tap !== null && isDoubleTap(lastTap, tap);
       lastTap = second ? null : tap;
       if (second && pick) {
+        // A double tap's edit is committed on the press (invariant 32), so it is not undone on a
+        // cancel either; restoring the node selection over an inserted node would shift it.
+        pressStart = null;
         if (pick.kind === "segment") {
           const r = insertNode(t.path, pick.ref.sub, pick.seg, pick.t);
           if (r.path !== t.path) {
@@ -328,6 +357,7 @@ export function createNodeTool(): Tool {
     up(ctx, e) {
       const m = mode;
       mode = null;
+      pressStart = null;
       if (!m) return;
       if (m.kind === "pending") {
         // The gesture stayed a click (never dragged): apply a deferred toggle or collapse now.

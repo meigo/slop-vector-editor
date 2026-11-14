@@ -24,8 +24,9 @@ import { pointerTolerance, type Tool, type ToolContext, type ToolEvent } from ".
  *  |                            | (ruling 4). Shift: 45° — a handle about its corner, a corner    |
  *  |                            | about where the drag started. Every frame commits               |
  *  |                            | `warpNodes(base, …)` — never from the current doc (inv. 15).    |
- *  | press anywhere else        | Applies the warp, then selects what is under the press (or      |
- *  |                            | nothing) and re-seeds a cage on the new selection.              |
+ *  | press anywhere else        | On its lift: applies the warp, then selects what is under the   |
+ *  |                            | press (or nothing) and re-seeds a cage on the new selection. A  |
+ *  |                            | cancelled press (a pinch's first finger) does none of that.     |
  *  | Enter (also a tool change, | Closes the bracket — all drags of this cage are ONE undo step — |
  *  |  which sends Enter)        | notices any live shape that became a path, re-seeds. With no    |
  *  |                            | warp pending it is declined, so a focused button still gets it. |
@@ -66,6 +67,8 @@ type Drag = { part: CagePart; start: Vec; startCage: Cage };
 export function createWarpTool(): Tool {
   let session: Session | null = null;
   let drag: Drag | null = null;
+  /** A press away from the cage, acted on when it lifts. */
+  let elsewhere: ToolEvent | null = null;
 
   function seed(ctx: ToolContext, quiet: boolean): void {
     const doc = ctx.doc();
@@ -133,6 +136,7 @@ export function createWarpTool(): Tool {
 
     down(ctx, e) {
       const tol = tolerance(ctx, e);
+      elsewhere = null;
       ctx.setHoverCursor(null);
       fresh(ctx, false);
       const part = session ? pickCage(session.cage, e.doc, tol) : null;
@@ -144,12 +148,9 @@ export function createWarpTool(): Tool {
         drag = { part, start: e.doc, startCage: session.cage };
         return;
       }
-      close(ctx, true);
-      const hit = hitTest(ctx.doc(), e.doc, tol, ctx.enteredGroupId());
-      // Re-enters `settle` through the store's hook, which re-seeds quietly; seeding again here is
-      // idempotent and is what lets a press on something unwarpable say why.
-      ctx.setSelection(hit ? [hit.nodeId] : []);
-      seed(ctx, false);
+      // Applied on the lift: the first finger of a pinch reaches the tool before the second makes
+      // it a pinch, and its cancel must neither bake the warp nor change the selection.
+      elsewhere = e;
     },
 
     move(ctx, e) {
@@ -159,10 +160,20 @@ export function createWarpTool(): Tool {
     up(ctx, e) {
       apply(ctx, e);
       drag = null;
+      const press = elsewhere;
+      elsewhere = null;
+      if (!press) return;
+      close(ctx, true);
+      const hit = hitTest(ctx.doc(), press.doc, tolerance(ctx, press), ctx.enteredGroupId());
+      // Re-enters `settle` through the store's hook, which re-seeds quietly; seeding again here is
+      // idempotent and is what lets a press on something unwarpable say why.
+      ctx.setSelection(hit ? [hit.nodeId] : []);
+      seed(ctx, false);
     },
 
     cancel() {
       drag = null;
+      elsewhere = null;
     },
 
     settle,

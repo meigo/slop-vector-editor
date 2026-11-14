@@ -237,6 +237,7 @@ describe("Warp tool (spec M14 §5)", () => {
     const { ctx, state, tool } = setup(["a"]);
     tool.activate!(ctx);
     tool.down(ctx, ev(225, 25));
+    tool.up(ctx, ev(225, 25));
     expect(state.selection).toEqual(["b"]);
     // The fake has no store hook: the store would call settle from setSelection.
     tool.settle!(ctx);
@@ -250,6 +251,7 @@ describe("Warp tool (spec M14 §5)", () => {
     const { ctx, state, tool } = setup(["a"]);
     tool.activate!(ctx);
     tool.down(ctx, ev(300, 200));
+    tool.up(ctx, ev(300, 200));
     expect(state.selection).toEqual([]);
     tool.settle!(ctx);
     expect(state.overlay).toBeNull();
@@ -262,9 +264,28 @@ describe("Warp tool (spec M14 §5)", () => {
     const past = state.session.history.past.length;
     drag(tool, ctx, [100, 50], [120, 70]);
     tool.down(ctx, ev(225, 25));
+    tool.up(ctx, ev(225, 25));
     expect(state.session.gestureBase).toBeNull();
     expect(state.session.history.past.length).toBe(past + 1);
     expect(findNode(state.session.doc, "a")!.node.kind).toBe("path");
+  });
+
+  /** Review 2026-11: the first finger of a pinch reaches the tool before the second makes it a
+   *  pinch; its cancel must leave the warp pending and the selection as it was. */
+  it("a cancelled press away from the cage commits nothing and selects nothing", () => {
+    const { ctx, state, tool } = setup(["a"]);
+    tool.activate!(ctx);
+    const past = state.session.history.past.length;
+    drag(tool, ctx, [100, 50], [120, 70]);
+    const warped = state.session.doc;
+    tool.down(ctx, ev(225, 25, {}, "touch"));
+    tool.cancel(ctx);
+    expect(state.selection).toEqual(["a"]);
+    expect(state.session.gestureBase).not.toBeNull();
+    expect(state.session.doc).toBe(warped);
+    expect(state.session.history.past.length).toBe(past);
+    expect(state.notices).toEqual([]);
+    expect(tool.busy!()).toBe(true);
   });
 
   it("an idle cage reseeds when the document changed under it", () => {
@@ -333,6 +354,7 @@ describe("Warp tool (spec M14 §5)", () => {
     state.selection = ["a"];
     tool.settle!(ctx);
     tool.down(ctx, ev(50, 300));
+    tool.up(ctx, ev(50, 300));
     expect(state.selection).toEqual(["l"]);
     expect(state.notices).toEqual(["Warp — select something with width and height"]);
   });
