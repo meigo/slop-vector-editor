@@ -1428,13 +1428,17 @@ async function pngFor(
   return { blob, w, h };
 }
 
+/** `live` is the dialog's: it turns false on Cancel/close, and a render that finishes after that
+ *  is discarded — not delivered, not reported (the user already said no). */
 export async function exportPng(
   region: ExportRegion,
   scale: number,
   transparent: boolean,
+  opts: { live?: () => boolean } = {},
 ): Promise<void> {
   try {
     const out = await pngFor(region, scale, transparent);
+    if (opts.live && !opts.live()) return;
     if (typeof out === "string") return notify("info", `Export PNG — ${out}`);
     const name = pngFileName(app.fileName);
     if (saveToFilesAvailable()) {
