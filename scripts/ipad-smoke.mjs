@@ -531,21 +531,39 @@ try {
 
   // 10. The Text tool: a real tap places a title with "Text" selected (the tap focuses the hidden
   //     field — on the iPad, what raises the keyboard); typing replaces it; a tap on empty canvas
-  //     ends editing and keeps it.
+  //     ends editing and keeps it: the field lets go of focus, the caret goes, and the title stays
+  //     as one new object (that tap only leaves — it does not place a second title).
+  //     The hidden field is checked by its class: the Properties title field is a textarea too.
+  const editing = () =>
+    page.evaluate(() => ({
+      field: !!document.activeElement?.classList.contains("text-edit-field"),
+      caret: document.querySelectorAll(".text-caret").length > 0,
+    }));
+  const objectsBeforeText = await objects();
   await tapTool("Text");
   await tap(at(0.3, 0.75));
   await page.waitForTimeout(800);
-  const focused = await page.evaluate(() => document.activeElement?.tagName === "TEXTAREA");
+  const placed = await editing();
   await page.keyboard.type("Hello");
   await page.waitForTimeout(800);
+  const typing = await editing();
   await tap(at(0.85, 0.15));
   const titled = await until(
     async () => (await page.getByText("Hello", { exact: true }).count()) > 0,
   );
+  await page.waitForTimeout(300);
+  const left = await editing();
+  const titleKept = (await objects()) === objectsBeforeText + 1;
   await page.screenshot({ path: `${OUT}/10-text.png` });
   check(
-    focused && titled,
-    "the Text tool's tap places a title and focuses it; typing replaces its text",
+    placed.field &&
+      typing.field &&
+      typing.caret &&
+      titled &&
+      !left.field &&
+      !left.caret &&
+      titleKept,
+    `the Text tool's tap places a title and focuses its field; typing replaces its text; a tap on empty canvas ends editing and keeps it (placed ${JSON.stringify(placed)}, typing ${JSON.stringify(typing)}, after ${JSON.stringify(left)}, kept ${titleKept})`,
   );
 
   // 11. A radial gradient renders in WebKit (it is written under `gradientTransform` unless it is a
