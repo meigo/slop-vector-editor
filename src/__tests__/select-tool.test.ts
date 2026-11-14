@@ -562,6 +562,48 @@ describe("entering a group", () => {
   });
 });
 
+/** Review 2026-11: a press counted as a second tap skipped "select what was hit", so a drag from
+ *  it moved the selection without the object under the pointer. */
+describe("select tool: a drag from a second tap", () => {
+  const line = (id: string, x: number): Node => ({
+    kind: "path",
+    id,
+    transform: IDENTITY,
+    style: DEFAULT_STYLE,
+    subpaths: [
+      {
+        closed: false,
+        nodes: [
+          { p: { x, y: 50 }, in: null, out: null, type: "corner" },
+          { p: { x: x + 40, y: 50 }, in: null, out: null, type: "corner" },
+        ],
+      },
+    ],
+  });
+
+  it("moves the object under the pointer, as a first press would", () => {
+    const d = createDoc(200, 200);
+    const { ctx, state } = fakeContext({
+      ...d,
+      layers: [{ ...d.layers[0], children: [line("a", 0), line("b", 100)] }],
+    });
+    const tool: Tool = createSelectTool();
+    state.selection = ["a", "b"];
+    // Shift-click A: toggled off on the lift.
+    tool.down(ctx, ev(20, 50, { shift: true }, "mouse", 0));
+    tool.up(ctx, ev(20, 50, { shift: true }, "mouse", 0));
+    expect(state.selection).toEqual(["b"]);
+    // Within the double-tap window, press A again and drag.
+    tool.down(ctx, ev(20, 50, {}, "mouse", 100));
+    tool.move(ctx, ev(20, 80, {}, "mouse", 150));
+    tool.up(ctx, ev(20, 80, {}, "mouse", 150));
+    expect(state.selection).toEqual(["a"]);
+    expect(node(state.session.doc, "a").transform).toEqual(translate(0, 30));
+    expect(node(state.session.doc, "b").transform).toEqual(IDENTITY);
+    expect(state.toolId).toBe("select");
+  });
+});
+
 describe("select tool: node-tool handoff", () => {
   it("a double-click on a path switches to the node tool with that path as the target", () => {
     const d = createDoc(200, 200);

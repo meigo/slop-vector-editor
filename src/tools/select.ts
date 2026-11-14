@@ -109,7 +109,22 @@ function showGuides(ctx: ToolContext, guides: Guides): void {
   ctx.setOverlay(hasGuides(guides) ? { kind: "guides", ...guides } : null);
 }
 
+/** What an ordinary press on `hitId` does to the selection: a press outside the entered group
+ *  leaves it, and an unselected hit is selected (added with Shift). */
+function pressHit(ctx: ToolContext, hitId: string, shift: boolean): void {
+  const entered = ctx.enteredGroupId();
+  if (entered !== null && hitId !== entered) {
+    if (!ancestorIds(ctx.doc(), hitId).includes(entered)) ctx.setEnteredGroup(null);
+  }
+  const sel = ctx.selection();
+  if (!sel.includes(hitId)) ctx.setSelection(shift ? [...sel, hitId] : [hitId]);
+}
+
 function startDrag(ctx: ToolContext, p: Pending): Mode {
+  // A second tap skipped the press's selection, deferring to its double-tap action on the lift.
+  // Dragging instead, it is an ordinary press: the drag moves what is under the pointer (review
+  // 2026-11 — with A toggled off by a Shift-click, a quick press-drag on A moved B).
+  if (p.secondTap && p.hitId) pressHit(ctx, p.hitId, p.start.mods.shift);
   const doc = ctx.doc();
   const ids = ctx.selection();
   const snapping = ctx.snapEnabled();

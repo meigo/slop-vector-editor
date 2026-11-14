@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createDoc, DEFAULT_STYLE, type Doc, type PathShape } from "../doc/document";
-import { IDENTITY } from "../geom/mat";
+import { IDENTITY, multiply, rotate, scale, translate, type Mat } from "../geom/mat";
+import { newSession } from "../state/session";
 import { ev, fakeContext } from "./fake-context";
 import { createTextTool } from "../tools/text-tool";
 import type { Tool } from "../tools/tool";
@@ -267,6 +268,34 @@ describe("the Text tool: dragging the selected character", () => {
     // The browser may coalesce away every later move; the release still lands it correctly.
     t.up(ctx, ev(30, 80));
     expect(state.charNudges.at(-1)).toEqual({ x: 30, y: 30 });
+  });
+
+  /** Review 2026-11: an override's dx/dy apply in the title's own space (`charMatrix`), so a
+   *  document-space travel must be mapped through the title's world matrix, translation aside. */
+  it("maps the drag into the title's own space: rotated, flipped and inside a scaled group", () => {
+    const run = (transform: Mat, parent: Mat | null) => {
+      const f = onChar();
+      const d = f.state.session.doc;
+      const moved = { ...d.layers[0].children[0], transform };
+      const children = parent
+        ? [
+            { kind: "group" as const, id: "g", transform: parent, opacity: 1, children: [moved] },
+            d.layers[0].children[1],
+          ]
+        : [moved, d.layers[0].children[1]];
+      f.state.session = newSession({ ...d, layers: [{ ...d.layers[0], children }] }, true);
+      const t = createTextTool();
+      t.down(f.ctx, ev(10, 50));
+      t.up(f.ctx, ev(30, 50));
+      const n = f.state.charNudges.at(-1)!;
+      return { x: Math.round(n.x * 1e9) / 1e9 + 0, y: Math.round(n.y * 1e9) / 1e9 + 0 };
+    };
+    // Rotated a quarter turn clockwise: right on the page is up in the title's own space.
+    expect(run(multiply(translate(100, 0), rotate(Math.PI / 2)), null)).toEqual({ x: 0, y: -20 });
+    // Flipped horizontally: right on the page is left in its own space.
+    expect(run([-1, 0, 0, 1, 200, 0], null)).toEqual({ x: -20, y: 0 });
+    // Inside a group scaled 2×: 20 on the page is 10 in the title's own units.
+    expect(run(IDENTITY, scale(2))).toEqual({ x: 10, y: 0 });
   });
 
   it("a click on the selected character that never dragged puts the caret there", () => {
