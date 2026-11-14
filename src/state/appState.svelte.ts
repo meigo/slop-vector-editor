@@ -2043,17 +2043,11 @@ async function reshapeTitle(
     // An edit to the string moves characters: overrides and the picked character follow theirs
     // (spec M22 §4), rather than staying at the same index.
     meta.overrides = remapOverrides(target.text.text, meta.text, meta.overrides, caret);
-    // In a canvas session `charSel` is derived from the field's selection, which is already in
-    // the new text: remapping it again moved it onto the neighbour (review L2).
-    if (app.charSel !== null && app.textEdit?.id !== target.id) {
-      app.charSel = remapIndex(target.text.text, meta.text, app.charSel, caret);
-    }
   } else {
     meta.overrides = Object.fromEntries(
       Object.entries(meta.overrides).filter(([k]) => Number(k) < len),
     );
   }
-  if (app.charSel !== null && app.charSel >= len) app.charSel = null;
   // Invariant 1: an edit that changes nothing must not outline, commit or push an undo step.
   // Re-picking the current font, or tapping the alignment button already on, reached here.
   if (sameMeta(meta, target.text)) return;
@@ -2100,6 +2094,14 @@ async function reshapeTitle(
     return;
   }
   if (!keepGesture) cancelActiveGesture();
+  // The picked character follows its letter only once the edit is accepted: moved before the
+  // checks above, every refused keystroke shifted it again (1→2→4→6→null).
+  if (patch.text !== undefined && app.charSel !== null && app.textEdit?.id !== id) {
+    // In a canvas session `charSel` is derived from the field's selection, which is already in
+    // the new text: remapping it again moved it onto the neighbour (review L2).
+    app.charSel = remapIndex(target.text.text, meta.text, app.charSel, caret);
+  }
+  if (app.charSel !== null && app.charSel >= len) app.charSel = null;
   commitDoc(
     mapNodes(app.doc, [id], (n) => (n.kind === "path" ? { ...n, subpaths, text: meta } : n)),
   );

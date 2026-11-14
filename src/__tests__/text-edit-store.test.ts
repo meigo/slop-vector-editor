@@ -107,6 +107,17 @@ describe("setTitleText keeps overrides on their characters", () => {
     expect([...(node().text?.text ?? "")].length).toBe(MAX_TEXT_LENGTH);
   });
 
+  it("a refused edit leaves the picked character where it was", async () => {
+    setSelection(["t"]);
+    app.charSel = 2;
+    // Too long to keep: refused, so the "l" it picked has not moved.
+    const front = "a".repeat(MAX_TEXT_LENGTH - 6);
+    await typeTitleText(front + "Tallinn", front.length);
+    await typeTitleText(front + "Tallinn", front.length);
+    expect(node().text?.text).toBe("Tallinn");
+    expect(app.charSel).toBe(2);
+  });
+
   it("replacing the overridden character drops it and clears the selection", async () => {
     setSelection(["t"]);
     app.charSel = 2;
