@@ -1,8 +1,7 @@
 import { isValidArtboardSize, MAX_ARTBOARD, type Doc, type Node, type Shape } from "./document";
 import { nodeBounds } from "../geom/bounds";
-import { IDENTITY, multiply, scale, type Mat } from "../geom/mat";
+import { IDENTITY, invert, multiply, scale, type Mat } from "../geom/mat";
 import { resizeNode } from "./resize";
-import { mapShapes } from "./tree";
 import { MAX_COORD } from "../svg/parse";
 
 /** Spec M23 §2: where a crop/extend keeps the drawing — 0 = left/top, 0.5 = centre, 1 = right/bottom. */
@@ -106,6 +105,24 @@ export function outOfRange(doc: Doc): boolean {
   return doc.layers.some((l) => l.children.some(visit));
 }
 
+/** `resizeNode` with the stroke widths and radii scaled first — but only on a shape it actually
+ *  bakes. It leaves a node whose transform cannot be inverted alone, and so must this: scaling the
+ *  details of a shape that keeps its geometry would thicken its stroke and nothing else. Mirrors
+ *  `resizeNode`'s descent (`L` in the group's own space) so the two agree node by node. */
+function scaleNode(n: Node, A: Mat, k: number): Node {
+  const inv = invert(n.transform);
+  if (!inv) return n;
+  if (n.kind !== "group") return resizeNode(scaleDetails(n, k), A);
+  const L = multiply(inv, multiply(A, n.transform));
+  let changed = false;
+  const children = n.children.map((c) => {
+    const r = scaleNode(c, L, k);
+    if (r !== c) changed = true;
+    return r;
+  });
+  return changed ? { ...n, children } : n;
+}
+
 /** Spec M23 §3: everything scales by `k` about the page's top-left, uniformly, so the handle
  *  resize's bake keeps titles, polygons, rectangles, ellipses and gradients live (invariants 11,
  *  44, 46). Hidden and locked content scales too. */
@@ -119,12 +136,7 @@ export function scaleDrawing(doc: Doc, k: number): Doc {
       ? l
       : {
           ...l,
-          children: l.children.map((n) =>
-            resizeNode(
-              mapShapes(n, (s) => scaleDetails(s, k)),
-              S,
-            ),
-          ),
+          children: l.children.map((n) => scaleNode(n, S, k)),
         },
   );
   const artboard = {

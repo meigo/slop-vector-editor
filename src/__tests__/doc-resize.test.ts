@@ -23,7 +23,7 @@ import {
   sizeRefusal,
   outOfRange,
 } from "../doc/doc-resize";
-import { applyMat, IDENTITY, multiply, rotate, translate } from "../geom/mat";
+import { applyMat, IDENTITY, multiply, rotate, translate, type Mat } from "../geom/mat";
 import { parseSvg } from "../svg/parse";
 import { serializeDoc } from "../svg/serialize";
 import { deepFreeze } from "./helpers";
@@ -273,6 +273,23 @@ describe("scaleDrawing", () => {
     const out = scaleDrawing(docWith([group], [rect({ id: "b", locked: true })]), 2);
     expect((first(out) as Group).children[0]).toMatchObject({ x: 20, w: 60, hidden: true });
     expect(out.layers[1].children[0]).toMatchObject({ x: 20, w: 60, locked: true });
+  });
+
+  it("leaves a node it cannot resize (singular transform) whole — stroke and radius included", () => {
+    const flat: Mat = [1e-7, 0, 0, 1e-7, 5, 5]; // |det| = 1e-14: resizeNode can't invert it
+    const style = { ...DEFAULT_STYLE, strokeWidth: 3 };
+    const lone = rect({ id: "a", rx: 4, style, transform: flat });
+    const inGroup = rect({ id: "c", rx: 4, style, transform: flat });
+    const group: Group = {
+      kind: "group",
+      id: "g",
+      transform: IDENTITY,
+      opacity: 1,
+      children: [inGroup],
+    };
+    const out = scaleDrawing(docWith([lone, group]), 2);
+    expect(out.layers[0].children[0]).toBe(lone);
+    expect((out.layers[0].children[1] as Group).children[0]).toBe(inGroup);
   });
 
   it("rounds the artboard to 2 decimals", () => {
