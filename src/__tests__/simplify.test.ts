@@ -115,6 +115,104 @@ describe("simplifyOf", () => {
   });
 });
 
+/** Review 2026-11-14: Paper's fitter reads only anchor points, so a path's handles (and the straight
+ *  edges between far-apart anchors) were invisible to it. Each case runs the real command and
+ *  measures the result against the drawn outline, both ways round, at the command's own bound. */
+describe("simplifyShapes keeps the drawn outline", () => {
+  const node = (
+    x: number,
+    y: number,
+    inH: Vec | null = null,
+    outH: Vec | null = null,
+  ): PathNode => ({
+    p: { x, y },
+    in: inH,
+    out: outH,
+    type: inH && outH ? "smooth" : "corner",
+  });
+
+  const add = (a: Vec, b: Vec): Vec => ({ x: a.x + b.x, y: a.y + b.y });
+  const sub = (a: Vec, b: Vec): Vec => ({ x: a.x - b.x, y: a.y - b.y });
+
+  async function check(sp: Subpath): Promise<{ before: Subpath; after: Subpath }> {
+    const p = path("a", [sp]);
+    const box = nodeBounds(p, IDENTITY)!;
+    const bound = Math.hypot(box.w, box.h) * TOL_FRACTION;
+    const out = await simplifyShapes(docWith([p]), ["a"]);
+    const after = out.kind === "ok" ? (findNode(out.doc, "a")!.node as PathShape).subpaths[0] : sp;
+    const a = flattenSubpath(sp, 8);
+    const b = flattenSubpath(after, 8);
+    expect(maxDeviation(b, a)).toBeLessThanOrEqual(bound);
+    expect(maxDeviation(a, b)).toBeLessThanOrEqual(bound);
+    return { before: sp, after };
+  }
+
+  it("a closed rectangle with one extra mid-edge node loses that node, not its corners", async () => {
+    const rect: Subpath = {
+      closed: true,
+      nodes: [node(0, 0), node(100, 0), node(200, 0), node(200, 100), node(0, 100)],
+    };
+    const { after } = await check(rect);
+    expect(after.closed).toBe(true);
+    expect(after.nodes).toHaveLength(4);
+  });
+
+  it("an open wave of collinear anchors with bulging handles keeps its bulges", async () => {
+    const nodes: PathNode[] = [];
+    for (let i = 0; i <= 4; i++) {
+      const x = i * 50;
+      const s = i % 2 ? -1 : 1;
+      nodes.push({
+        p: { x, y: 0 },
+        in: i > 0 ? { x: x - 20, y: -s * 30 } : null,
+        out: i < 4 ? { x: x + 20, y: s * 30 } : null,
+        type: i > 0 && i < 4 ? "smooth" : "corner",
+      });
+    }
+    await check({ closed: false, nodes });
+  });
+
+  it("a smooth curve drawn with too many nodes still simplifies", async () => {
+    // A quarter circle split into eight curved segments: the fit needs far fewer.
+    const nodes: PathNode[] = [];
+    const n = 8;
+    const k = (4 / 3) * Math.tan(Math.PI / 2 / n / 4);
+    for (let i = 0; i <= n; i++) {
+      const a = ((Math.PI / 2) * i) / n;
+      const p = { x: 100 * Math.cos(a), y: 100 * Math.sin(a) };
+      const t = { x: -Math.sin(a) * 100 * k, y: Math.cos(a) * 100 * k };
+      nodes.push({
+        p,
+        in: i > 0 ? { x: p.x - t.x, y: p.y - t.y } : null,
+        out: i < n ? { x: p.x + t.x, y: p.y + t.y } : null,
+        type: i > 0 && i < n ? "smooth" : "corner",
+      });
+    }
+    const { after } = await check({ closed: false, nodes });
+    expect(after.nodes.length).toBeLessThan(n + 1);
+  });
+
+  it("a closed curve with no corner, and one with a single corner, stay closed and in place", async () => {
+    // A circle in twelve arcs, then the same with one node pulled out into a point.
+    const n = 12;
+    const k = (4 / 3) * Math.tan((2 * Math.PI) / n / 4);
+    const nodes: PathNode[] = [];
+    for (let i = 0; i < n; i++) {
+      const a = (2 * Math.PI * i) / n;
+      const p = { x: 100 * Math.cos(a), y: 100 * Math.sin(a) };
+      const t = { x: -Math.sin(a) * 100 * k, y: Math.cos(a) * 100 * k };
+      nodes.push({ p, in: sub(p, t), out: add(p, t), type: "smooth" });
+    }
+    const round = await check({ closed: true, nodes });
+    expect(round.after.closed).toBe(true);
+    const drop = nodes.slice();
+    drop[0] = { p: { x: 160, y: 0 }, in: null, out: null, type: "corner" };
+    const tear = await check({ closed: true, nodes: drop });
+    expect(tear.after.closed).toBe(true);
+    expect(tear.after.nodes.some((m) => m.p.x === 160 && m.p.y === 0)).toBe(true);
+  });
+});
+
 describe("simplifyShapes", () => {
   it("reports the node count before and after", async () => {
     const doc = docWith([path("a", [noisy(40)])]);
