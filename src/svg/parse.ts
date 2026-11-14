@@ -758,6 +758,12 @@ export function parseSvg(src: string): ParseResult {
     layers.push({ id: newId(), name: "Layer 1", visible: true, locked: false, children: [] });
   }
 
+  // A stylesheet applies wherever it sits, including inside `<defs>` and the other elements the
+  // walk above skips without looking in.
+  const hasStyle = (el: XmlElement): boolean =>
+    el.name === "style" || el.name === "svg:style" || el.children.some(hasStyle);
+  if (hasStyle(root)) drop("CSS stylesheets");
+
   return {
     doc: { version: DOC_VERSION, artboard: { w, h, background }, layers, nextId: next },
     dropped,

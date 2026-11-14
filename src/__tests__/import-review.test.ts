@@ -15,6 +15,17 @@ describe("xml entities", () => {
 const svg = (body: string, root = 'width="100" height="100"') =>
   `<svg xmlns="http://www.w3.org/2000/svg" ${root}>${body}</svg>`;
 
+describe("stylesheets", () => {
+  it("reports a <style> inside <defs> or any other skipped element", () => {
+    for (const body of [
+      "<defs><style>.a{fill:red}</style></defs><rect width='5' height='5'/>",
+      "<metadata><svg:style>.a{fill:red}</svg:style></metadata><rect width='5' height='5'/>",
+    ]) {
+      expect(parseSvg(svg(body)).dropped).toContain("CSS stylesheets");
+    }
+  });
+});
+
 describe("path data out of range", () => {
   it("reports a path cut short by a number past MAX_COORD or non-finite", () => {
     for (const d of ["M0 0 L10 10 L2e9 0 L5 5", "M0 0 L10 10 L1e999 0"]) {
