@@ -144,9 +144,11 @@
       </label>
       <span class="text-muted">px</span>
     </div>
-    {#if mode === "extend"}
+    <!-- Scale drawing has no anchor, but the grid keeps its room: removing it moved the mode
+         buttons under the finger that had just pressed one (invariant 23). -->
+    <div class={[mode === "scale" && "invisible"]} inert={mode === "scale"}>
       <AnchorGrid {ax} {ay} onchange={(x, y) => ((ax = x), (ay = y))} />
-    {/if}
+    </div>
     <span class="min-h-4 text-xs text-muted" role="status">{refusal ?? ""}</span>
   </div>
   <div class="mt-3 flex flex-col gap-1">

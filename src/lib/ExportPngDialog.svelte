@@ -93,9 +93,8 @@
     />
   </div>
 
-  {#if refusal}
-    <p class="mt-3 text-xs text-danger">{refusal}</p>
-  {/if}
+  <!-- Always there, so a refusal appearing as Scale is typed moves nothing (invariant 23). -->
+  <p class="mt-3 min-h-4 text-xs text-danger" role="status">{refusal ?? ""}</p>
 
   {#snippet actions()}
     <button class="btn" onclick={close}>Cancel</button>

@@ -780,6 +780,35 @@ try {
     `[sim delay] Cancel during an Export PNG render discards it: Document settings opened meanwhile keeps its typing (${typedKept}), nothing is delivered (${notDelivered})`,
   );
 
+  // 17c. A dialog's controls stay put while it is used (invariant 23): the dialogs are centred, so
+  //      anything inserted or removed moves them. Export's refusal line appears as Scale is typed;
+  //      Document settings' anchor grid is not used by Scale drawing.
+  const yOf = async (loc) => (await loc.boundingBox())?.y ?? NaN;
+  await menu("File", /^Export PNG/);
+  const exportBtn = page
+    .getByRole("dialog", { name: "Export PNG" })
+    .getByRole("button", { name: "Export", exact: true });
+  const scaleField = page.getByRole("dialog", { name: "Export PNG" }).getByRole("spinbutton");
+  const ex0 = await yOf(exportBtn);
+  await scaleField.fill("100");
+  const refused = await exportBtn.isDisabled();
+  const ex1 = await yOf(exportBtn);
+  await scaleField.fill("1");
+  await page.getByRole("button", { name: "Cancel", exact: true }).tap();
+  await page.getByTitle(/rename in Document settings$/).tap();
+  const scaleMode = page
+    .getByRole("dialog", { name: "Document settings" })
+    .getByRole("button", { name: "Scale drawing" });
+  const sm0 = await yOf(scaleMode);
+  await scaleMode.tap();
+  const sm1 = await yOf(scaleMode);
+  await page.screenshot({ path: `${OUT}/17c-dialog-layout.png` });
+  await page.getByRole("button", { name: "Cancel", exact: true }).tap();
+  check(
+    refused && Math.abs(ex1 - ex0) < 0.5 && Math.abs(sm1 - sm0) < 0.5,
+    `dialogs keep their layout: Export's button with a refusal shown (y ${ex0} → ${ex1}), Document settings' mode buttons on Scale drawing (y ${sm0} → ${sm1})`,
+  );
+
   // 18. File ▸ Import SVG… opens the file picker; the file's drawing joins the current layer.
   const objectsBeforeImport = await objects();
   const chooser = page.waitForEvent("filechooser");
