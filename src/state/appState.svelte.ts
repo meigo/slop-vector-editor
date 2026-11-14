@@ -350,7 +350,17 @@ export function registerGestureCancel(fn: (() => void) | null, toolId: ToolId | 
   else releaseGestureWaiters();
 }
 
+/** Called first by every store action that edits the document (invariant 15). It also settles the
+ *  typing bracket (`settleTyping`), so the edit is an undo step of its own, after the typing. */
 export function cancelActiveGesture(): void {
+  cancelToolGesture();
+  settleTyping();
+}
+
+/** `cancelActiveGesture` without settling the typing bracket — for the paths that are part of the
+ *  typing (a title's reshape, entering a session, a panel drag joining it, review L2) or that
+ *  leave the session themselves first (undo, redo, replacing the document). */
+function cancelToolGesture(): void {
   const fn = gestureCancel;
   gestureCancel = null;
   gestureTool = null;
@@ -533,17 +543,21 @@ export function beginDocGesture(): number {
  *  `cancelActiveGesture` would then settle the warp and close the bracket this caller believes it
  *  owns, leaving every later value its own undo step. */
 export function beginUiGesture(): number {
-  cancelActiveGesture();
+  cancelToolGesture();
   // A UI bracket still open here is one whose owner already let go but closes late (a TextPanel
   // drag waiting on its outlines, `finishCharDrag`). Joining it would let that late close end this
   // drag partway through (review L1, 2026-10-17): close it now, and this drag gets its own epoch.
   if (app.session.gestureBase !== null && !insideTyping()) endDocGesture();
+  uiJoinedTyping = insideTyping();
   uiGestureEpoch = beginDocGesture();
   return uiGestureEpoch;
 }
 
 /** The epoch of the last bracket a UI control opened. */
 let uiGestureEpoch = -1;
+/** True while a panel drag that began inside the typing bracket runs: it joined that bracket
+ *  (review L2), so its edits must not settle it (`settleTyping`). */
+let uiJoinedTyping = false;
 
 /** True while a panel control's drag holds the open bracket — not a tool's, not the typing
  *  session's (whose own leave runs first in `undo`). */
@@ -559,12 +573,14 @@ export function endDocGesture(): void {
  *  it must not close the bracket the text session owns (review L2, 2026-10-17), exactly as
  *  `endToolGesture` does for a tool. */
 export function endUiGesture(): void {
+  uiJoinedTyping = false;
   if (!insideTyping()) endDocGesture();
 }
 
 /** The character drag's outline commit is async. Closing the bracket in `pointerup` would land
  *  that commit outside it, as its own undo step. */
 export function finishCharDrag(): void {
+  uiJoinedTyping = false;
   const epoch = gestureEpoch;
   void titleInFlight().then(() => {
     if (gestureEpoch === epoch && !insideTyping()) endDocGesture();
@@ -600,7 +616,7 @@ export function undo(): void {
     return;
   }
   leaveTextEdit(false);
-  cancelActiveGesture();
+  cancelToolGesture();
   // Mid-drag in a panel control the undo would close its bracket and leave every later value its
   // own step (review L1, 2026-10-17). The drag owns the document until it lets go.
   if (insideUiGesture()) return;
@@ -615,7 +631,7 @@ export function redo(): void {
     return;
   }
   leaveTextEdit(false);
-  cancelActiveGesture();
+  cancelToolGesture();
   if (insideUiGesture()) return;
   if (!canRedo(app.session.history)) return;
   discardToolDraft();
@@ -629,7 +645,7 @@ export function replaceDocument(
   saved: boolean,
 ): void {
   leaveTextEdit(false);
-  cancelActiveGesture();
+  cancelToolGesture();
   discardToolDraft();
   app.selection = [];
   app.propsOverride = null;
@@ -1910,6 +1926,8 @@ export function commitBrushStroke(outline: readonly Vec[]): Promise<void> {
       // on the RUNNING gesture's tool, not `app.toolId`: a key press mid-drag makes them differ,
       // and any other tool's drag would commit from its base on its next move, erasing this one.
       if (gestureTool !== "brush") cancelActiveGesture();
+      // A stroke landing after a text session began is not part of its typing.
+      else settleTyping();
       const shape: PathShape = { kind: "path", id: "", transform: IDENTITY, style, subpaths };
       commitDoc(addShape(app.doc, target, shape).doc);
     } catch {
@@ -2080,7 +2098,8 @@ async function reshapeTitle(
     titleCaret = caret;
     return;
   }
-  if (!keepGesture) cancelActiveGesture();
+  // Not `cancelActiveGesture`: a keystroke is part of the typing bracket it would settle.
+  if (!keepGesture) cancelToolGesture();
   // A tool gesture registered after this point began after the edit was made: it is waited for,
   // not cancelled (below).
   const issued = gestureSerial;
@@ -2165,7 +2184,10 @@ async function reshapeTitle(
   } finally {
     titleRunning = false;
   }
-  if (!keepGesture) cancelActiveGesture();
+  if (!keepGesture) cancelToolGesture();
+  // An edit landing on a title other than the selected one is no part of the selected title's
+  // typing: settled out of its bracket like any other document edit.
+  if (selectedTitle()?.id !== id) settleTyping();
   // The picked character follows its letter only once the edit is accepted: moved before the
   // checks above, every refused keystroke shifted it again (1→2→4→6→null). It belongs to the
   // selected title, which may no longer be this one.
@@ -2600,6 +2622,16 @@ function insideTyping(): boolean {
   return titleTyping && app.session.gestureBase !== null && gestureEpoch === titleTypingEpoch;
 }
 
+/** Closes the typing bracket — the panel field's or the canvas session's — before a document edit
+ *  that is not part of the typing (review 2026-11-14). Inside it, a Delete, a flip or a lock
+ *  joined the burst's one undo step, and one that removed the title left the typed text in no
+ *  history state at all. The session itself stays open: whether it ends is still invariant 49's
+ *  leave rules, and its next keystroke opens a new bracket (`startTitleTyping`). Not while a panel
+ *  drag that joined the bracket runs (review L2): its values are part of it. */
+function settleTyping(): void {
+  if (insideTyping() && !uiJoinedTyping) endDocGesture();
+}
+
 /** Closes the bracket now — after an awaited commit, or when a leave must not wait. Only the
  *  bracket typing opened: one something else opened since (a tool's, a panel drag's) is its
  *  owner's to close, as `endToolGesture` and `endUiGesture` already respect. */
@@ -2676,7 +2708,7 @@ export function beginTextEdit(id: string, at: Vec | "all"): void {
   // An `endTextEdit` still awaiting its commit must not end the session entered now.
   editSeq++;
   endingEdit = null;
-  cancelActiveGesture();
+  cancelToolGesture();
   setSelection([id]);
   // A hidden or locked title cannot be selected (invariant 39), so it cannot be edited either.
   if (app.selection.length !== 1 || app.selection[0] !== id) return;

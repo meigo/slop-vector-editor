@@ -6,10 +6,13 @@ import {
   app,
   beginDocGesture,
   beginTextEdit,
+  commitBrushStroke,
   commitDoc,
+  deleteSelection,
   endTextEdit,
   endToolGesture,
   finishCharDrag,
+  flipSelection,
   placeTitle,
   registerGestureCancel,
   registerTextBlur,
@@ -604,6 +607,73 @@ describe("review batch 3 (2026-09-30)", () => {
     expect(app.charSel).toBe(3);
     await titleInFlight();
     expect(app.charSel).toBe(3);
+  });
+});
+
+/** Review 2026-11-14: a document edit made while a text session is open (a menu's Delete, a flip,
+ *  a lock) committed inside the session's typing bracket, so undo went straight back to the text
+ *  before the session and the typing was in no history state. */
+describe("a document edit during a text session", () => {
+  beforeEach(() => replaceDocument(twoTitles(), "Untitled.svg", null, true));
+
+  it("is its own undo step after the typing, even when it removes the title", async () => {
+    beginTextEdit("t", "all");
+    typeTextEdit("XTallinn");
+    await titleInFlight();
+    deleteSelection();
+    await Promise.resolve();
+    expect(textOf("t")).toBeUndefined();
+    expect(app.textEdit).toBeNull();
+    undo();
+    expect(textOf("t")).toBe("XTallinn");
+    undo();
+    expect(textOf("t")).toBe("Tallinn");
+  });
+
+  it("leaves the session open when the title stays, and the typing after it is a step too", async () => {
+    beginTextEdit("t", "all");
+    typeTextEdit("XTallinn");
+    await titleInFlight();
+    flipSelection("h");
+    await Promise.resolve();
+    expect(app.textEdit?.id).toBe("t");
+    typeTextEdit("XYTallinn");
+    await endTextEdit();
+    expect(app.session.history.past).toHaveLength(3);
+    undo();
+    expect(textOf("t")).toBe("XTallinn");
+    undo();
+    expect(textOf("t")).toBe("XTallinn");
+    undo();
+    expect(textOf("t")).toBe("Tallinn");
+  });
+
+  it("a brush stroke landing mid-session is its own undo step", async () => {
+    const top = Array.from({ length: 50 }, (_, i) => ({ x: 10 + i, y: 340 }));
+    const band = [...top, ...top.map((p) => ({ x: p.x, y: 350 })).reverse()];
+    const landing = commitBrushStroke(band);
+    beginTextEdit("t", "all");
+    typeTextEdit("XTallinn");
+    await titleInFlight();
+    await landing;
+    expect(app.doc.layers[0].children).toHaveLength(3);
+    undo();
+    expect(app.doc.layers[0].children).toHaveLength(2);
+    expect(textOf("t")).toBe("XTallinn");
+  });
+
+  it("an edit to another title landing mid-session is not part of the session either", async () => {
+    setSelection(["t2"]);
+    const landing = setTitleOpts({ size: 80 });
+    beginTextEdit("t", "all");
+    typeTextEdit("XTallinn");
+    await landing;
+    await titleInFlight();
+    await endTextEdit();
+    expect(sizeOf("t2")).toBe(80);
+    undo();
+    expect(textOf("t")).toBe("Tallinn");
+    expect(sizeOf("t2")).toBe(80);
   });
 });
 
