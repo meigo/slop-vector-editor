@@ -155,6 +155,17 @@
     abandonTitleTyping();
   });
 
+  /** The field owns its text while it has focus (invariant 41: no snap-back until the commit).
+   *  Bound as `value={meta.text}`, any commit that differed from the field — a slow face landing
+   *  mid-burst — overwrote it and threw the caret to the end. The document's text is pushed in
+   *  only while the field is unfocused; the blur's own commit puts it back once. */
+  let textField: HTMLTextAreaElement | null = $state(null);
+  let fieldFocused = $state(false);
+  $effect(() => {
+    const text = meta.text;
+    if (textField && !fieldFocused && textField.value !== text) textField.value = text;
+  });
+
   /** Spec M10 §6 sketches sliders; this app has no range input anywhere, and `NumberField` is the
    *  control it does have — already styled, already 32px for touch, and it already guards a no-op
    *  change, which invariant 1 needs. */
@@ -212,10 +223,11 @@
     class="field field-full resize-y py-1 leading-snug"
     rows="2"
     aria-label="Title text"
-    value={meta.text}
+    bind:this={textField}
     aria-disabled={!ready}
     readonly={!ready}
     title={ready ? "Change the text" : missing}
+    onfocus={() => (fieldFocused = true)}
     oninput={(e) => {
       if (!ready) return;
       startTyping();
@@ -224,8 +236,11 @@
       void typeTitleText(el.value, toCodePoint(el.value, el.selectionStart ?? el.value.length));
     }}
     onblur={async (e) => {
-      if (!ready) return;
       const el = e.currentTarget;
+      if (!ready) {
+        fieldFocused = false;
+        return;
+      }
       // Commit first, THEN close the gesture: `endDocGesture` records the burst as one undo step,
       // and a commit after it would be a second step of its own.
       await setTitleText(el.value);
@@ -233,8 +248,11 @@
       // A refusal — an unshaped script, a font with no such glyphs, an empty string — leaves the
       // title alone, so put the field back rather than leaving the rejected text in it. Only here:
       // doing it per keystroke would yank the caret back mid-word. The panel may have been
-      // destroyed while awaiting, so `isConnected` is checked first.
-      if (el.isConnected) el.value = title.text?.text ?? el.value;
+      // destroyed while awaiting, so `isConnected` is checked first — and focused again, in which
+      // case a new burst owns the field.
+      if (!el.isConnected || document.activeElement === el) return;
+      el.value = title.text?.text ?? el.value;
+      fieldFocused = false;
     }}></textarea>
 
   <div class="field-full flex items-center gap-2">
