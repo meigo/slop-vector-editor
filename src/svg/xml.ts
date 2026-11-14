@@ -45,7 +45,8 @@ function decode(s: string, entities?: ReadonlyMap<string, string>): string {
       }
       return String.fromCodePoint(code);
     }
-    if (e in BUILTIN) return BUILTIN[e];
+    // Own keys only: `in` would find `constructor` on Object's prototype.
+    if (Object.hasOwn(BUILTIN, e)) return BUILTIN[e];
     const value = entities?.get(e);
     return value === undefined ? ref : decode(value);
   });
