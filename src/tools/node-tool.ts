@@ -332,7 +332,13 @@ export function createNodeTool(): Tool {
           mode = { kind: "handle", base: ctx.doc(), ref: pick.ref, which: pick.which };
         } else if (pick?.kind === "node") {
           ctx.beginGesture();
-          const refs = ctx.nodeSel();
+          let refs = ctx.nodeSel();
+          // A Shift-drag from an unselected node adds it and drags the union (Illustrator); the
+          // toggle deferred to the lift is for a click, which this no longer is.
+          if (mode.toggleOnUp && !refs.some((r) => sameRef(r, pick.ref))) {
+            refs = [...refs, pick.ref];
+            ctx.setNodeSel(refs);
+          }
           const start = applyMat(t.inv, mode.start.doc);
           const at = t.path.subpaths[pick.ref.sub]?.nodes[pick.ref.i]?.p ?? start;
           mode = {

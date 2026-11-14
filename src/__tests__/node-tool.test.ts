@@ -336,6 +336,24 @@ describe("node tool: editing", () => {
     expect(target(state).subpaths[0].nodes[0].p.x).toBeCloseTo(10);
   });
 
+  /** Review 2026-11: the grabbed node was left behind while the others moved (Illustrator adds it
+   *  and drags the union). */
+  it("Shift-dragging an unselected node adds it and drags it with the selection", () => {
+    const { ctx, state } = fakeContext(curvedDoc(), { ...DEFAULT_PREFS, snap: false });
+    const tool = createNodeTool();
+    state.nodeTarget = "p";
+    state.nodeSel = [{ sub: 0, i: 0 }];
+    tool.down(ctx, ev(40, 0, { shift: true }));
+    tool.move(ctx, ev(50, 0, { shift: true }));
+    tool.up(ctx, ev(50, 0, { shift: true }));
+    expect(state.nodeSel).toEqual([
+      { sub: 0, i: 0 },
+      { sub: 0, i: 1 },
+    ]);
+    expect(target(state).subpaths[0].nodes[0].p).toEqual({ x: 10, y: 0 });
+    expect(target(state).subpaths[0].nodes[1].p).toEqual({ x: 50, y: 0 });
+  });
+
   it("a plain click on an already-selected node collapses the selection to it", () => {
     const { ctx, state } = fakeContext(curvedDoc());
     const tool = createNodeTool();
