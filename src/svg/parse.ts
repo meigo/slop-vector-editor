@@ -218,6 +218,29 @@ function numbers(v: string | undefined): number[] {
   return out;
 }
 
+/** CSS px per unit (CSS Values §6.2: 96 px to the inch). */
+const PX_PER: Record<string, number> = {
+  px: 1,
+  in: 96,
+  cm: 96 / 2.54,
+  mm: 96 / 25.4,
+  q: 96 / 101.6,
+  pt: 96 / 72,
+  pc: 16,
+};
+
+/** The root's width or height with no viewBox: user units are then CSS px, so a browser lays a
+ *  physical unit out at 96 px to the inch and the artboard must be that size too, or it crops the
+ *  drawing. Rounded as a save writes it. Anything else is read as before. */
+function rootLength(v: string | undefined): number {
+  const m = /^\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)\s*(px|in|cm|mm|q|pt|pc)\s*$/i.exec(
+    v ?? "",
+  );
+  if (!m) return num(v, NaN);
+  const n = Number(fmt(Number(m[1]) * PX_PER[m[2].toLowerCase()]));
+  return Number.isFinite(n) && Math.abs(n) <= MAX_COORD ? n : NaN;
+}
+
 export function parseSvg(src: string): ParseResult {
   const root = parseXml(src);
   if (root.name !== "svg" && root.name !== "svg:svg") throw new SvgError("Not an SVG file");
@@ -672,8 +695,8 @@ export function parseSvg(src: string): ParseResult {
   } else {
     const wAttr = root.attrs.width;
     const hAttr = root.attrs.height;
-    const wNum = num(wAttr, NaN);
-    const hNum = num(hAttr, NaN);
+    const wNum = rootLength(wAttr);
+    const hNum = rootLength(hAttr);
     const whOk = isValidArtboardSize(wNum) && isValidArtboardSize(hNum);
     if (!whOk && (wAttr !== undefined || hAttr !== undefined)) drop("invalid artboard size");
     w = whOk ? wNum : 300;

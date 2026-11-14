@@ -143,3 +143,20 @@ describe("path data out of range", () => {
     expect(parseSvg(svg('<path d="M0 0 L10 10 L x"/>')).dropped).toEqual([]);
   });
 });
+
+describe("root size in physical units", () => {
+  const size = (root: string) => {
+    const a = parseSvg(svg("", root)).doc.artboard;
+    return [a.w, a.h];
+  };
+  it("converts mm, cm, in, pt, pc and px to CSS px when there is no viewBox", () => {
+    expect(size('width="1in" height="72pt"')).toEqual([96, 96]);
+    expect(size('width="6pc" height="2.54cm"')).toEqual([96, 96]);
+    expect(size('width="25.4mm" height="10px"')).toEqual([96, 10]);
+    expect(size('width="25.4MM" height="10"')).toEqual([96, 10]);
+  });
+
+  it("leaves the units alone beside a viewBox", () => {
+    expect(size('width="100mm" height="50mm" viewBox="0 0 100 50"')).toEqual([100, 50]);
+  });
+});
