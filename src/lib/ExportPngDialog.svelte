@@ -29,16 +29,26 @@
     transparentTouched = true;
   }
 
+  // Cancel (or Escape) while a render runs discards it: the dialog closes at once and the render's
+  // result is dropped. Plain, not $state: nothing renders from it.
+  let cancelled = false;
+  $effect(() => () => {
+    cancelled = true;
+  });
+
   function close() {
-    app.dialog = null;
+    cancelled = true;
+    if (app.dialog === "export") app.dialog = null;
   }
 
   async function run() {
     if (refusal || scale === null || busy) return;
     busy = true;
     try {
-      await exportPng(region, scale, transparent);
-      close();
+      await exportPng(region, scale, transparent, { live: () => !cancelled });
+      // Only this dialog, and only while it is still open: after a Cancel another dialog — or a
+      // new Export dialog — may be the open one now.
+      if (!cancelled) close();
     } finally {
       busy = false;
     }

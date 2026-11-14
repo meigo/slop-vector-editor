@@ -739,6 +739,47 @@ try {
     `File ▸ Export PNG → the ready dialog → the share sheet gets Poster.png (${png?.size ?? 0} bytes)`,
   );
 
+  // 17b. [sim delay] Cancel during a render discards it: Cancel tapped while the export renders,
+  //      then Document settings opened and typed in. When the render finishes it must neither
+  //      close the settings dialog (it once cleared whatever dialog was open) nor be delivered.
+  //      A render here takes a few ms, faster than any tap, so the image decode is held for 1.5 s
+  //      (the taps stay real); on an iPad a large export takes that long by itself.
+  await page.evaluate(() => {
+    const decode = HTMLImageElement.prototype.decode;
+    window.__decode = decode;
+    HTMLImageElement.prototype.decode = function () {
+      return new Promise((r) => setTimeout(r, 1500)).then(() => decode.call(this));
+    };
+  });
+  const sharedBefore = (await shared()).length;
+  await menu("File", /^Export PNG/);
+  const exportDlg = page.getByRole("dialog", { name: "Export PNG" });
+  await exportDlg.getByRole("button", { name: "Export", exact: true }).tap();
+  const rendering = await exportDlg.getByRole("button", { name: "Exporting…" }).count();
+  await exportDlg.getByRole("button", { name: "Cancel", exact: true }).tap();
+  await page.getByTitle(/rename in Document settings$/).tap();
+  await page.getByTitle(/^Document name/).fill("Typed");
+  await page.waitForTimeout(2500);
+  const typedKept =
+    (await page.getByTitle(/^Document name/).count()) === 1 &&
+    (await page.getByTitle(/^Document name/).inputValue()) === "Typed";
+  const notDelivered = (await ready.count()) === 0 && (await shared()).length === sharedBefore;
+  await page.screenshot({ path: `${OUT}/17b-export-cancel.png` });
+  await page.evaluate(() => {
+    HTMLImageElement.prototype.decode = window.__decode;
+  });
+  if (await ready.count())
+    await page.getByRole("button", { name: "Cancel", exact: true }).first().tap();
+  await page
+    .getByRole("dialog", { name: "Document settings" })
+    .getByRole("button", { name: "Cancel", exact: true })
+    .tap()
+    .catch(() => {});
+  check(
+    rendering === 1 && typedKept && notDelivered,
+    `[sim delay] Cancel during an Export PNG render discards it: Document settings opened meanwhile keeps its typing (${typedKept}), nothing is delivered (${notDelivered})`,
+  );
+
   // 18. File ▸ Import SVG… opens the file picker; the file's drawing joins the current layer.
   const objectsBeforeImport = await objects();
   const chooser = page.waitForEvent("filechooser");
