@@ -491,6 +491,31 @@ describe("pen: resuming an open path", () => {
     expect(paths(state.session.doc)[0].subpaths[0].nodes.map((n) => n.p.x)).toEqual([0, 40, 80]);
   });
 
+  /** Review 2026-11: Backspace while a press was still held popped the node being pulled but left
+   *  the pull running, so the next move wrote handles onto the node before it — on a resumed draft,
+   *  the document's own node object (invariant 1). */
+  it("Backspace mid-pull ends the pull and never touches the document's nodes", () => {
+    const { ctx, state } = fakeContext(withPath(), noSnap);
+    const tool = createPenTool();
+    const doc = state.session.doc;
+    const before = JSON.stringify(doc);
+    click(tool, ctx, 140, 0); // resume from the last node
+    tool.down(ctx, ev(180, 0));
+    tool.keydown?.(ctx, "backspace");
+    tool.move(ctx, ev(190, 30));
+    tool.up(ctx, ev(190, 30));
+    expect(JSON.stringify(doc)).toBe(before);
+    click(tool, ctx, 180, 40);
+    tool.keydown?.(ctx, "enter");
+    const nodes = paths(state.session.doc)[0].subpaths[0].nodes;
+    expect(nodes.map((n) => n.p)).toEqual([
+      { x: 0, y: 0 },
+      { x: 40, y: 0 },
+      { x: 80, y: 40 },
+    ]);
+    expect(nodes[1]).toEqual({ p: { x: 40, y: 0 }, in: null, out: null, type: "corner" });
+  });
+
   it("resumes a path nested in a group, through its parent's matrix", () => {
     const d = createDoc(400, 400);
     const path: PathShape = {

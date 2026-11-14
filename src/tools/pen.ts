@@ -371,6 +371,11 @@ export function createPenTool(): Tool {
       // path's and are never the pen's to delete.
       if (draft.nodes.length <= draft.base) return true;
       draft.nodes.pop();
+      // The node a held press is pulling may be the one just removed: the pull ends with it, or the
+      // next move would bend the node before it. A double tap must not count across it either.
+      pulling = null;
+      lastTap = null;
+      lastTapPos = null;
       if (draft.nodes.length === 0) {
         draft = null;
         ctx.setOverlay(null);
@@ -410,9 +415,11 @@ function resumeAt(doc: Doc, at: Vec, tol: number, snap: boolean): Draft | null {
         const d = dist(applyMat(world, sp.nodes[end.index].p), at);
         if (d > tol || d >= bestDist) continue;
         bestDist = d;
-        const nodes = end.reverse
-          ? reverseSubpath(node, sub).subpaths[sub].nodes.slice()
-          : sp.nodes.slice();
+        // Copies, never the document's own node objects: the draft edits its nodes in place, and
+        // the document is immutable (invariant 1).
+        const nodes = (end.reverse ? reverseSubpath(node, sub).subpaths[sub].nodes : sp.nodes).map(
+          (n) => ({ ...n }),
+        );
         best = {
           pathId: node.id,
           sub,
