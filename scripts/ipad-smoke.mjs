@@ -900,6 +900,58 @@ try {
     `with Shift latched, a tap on a second layer row adds it (${rowsPicked} selected), dragging them shows a pile behind the ghost (${pile} edge) and Group groups them (${objectsBeforeGroup} → ${grouped} objects)`,
   );
 
+  // 19c. [sim] A row drag whose grip is destroyed ends: mid-drag of an object row, a second finger
+  //      taps the layer's chevron and collapses it, unmounting the grip that holds the pointer —
+  //      which then gets no up, cancel or lost capture. The drag must end (no ghost, no drag
+  //      cursor) and the next drag must lift (it was refused while the first one was stranded).
+  const dragState = () =>
+    page.evaluate(() => ({
+      ghost: !!document.querySelector("[data-drag-ghost]"),
+      cursor: document.documentElement.classList.contains("layer-dragging"),
+    }));
+  const objectGrip = () =>
+    page
+      .locator(
+        'section[aria-label=Layers] [data-row-id]:not([data-row-kind="layer"]) button[aria-label^="Drag"]',
+      )
+      .first()
+      .boundingBox();
+  const og = await objectGrip();
+  const ogc = { x: og.x + og.width / 2, y: og.y + og.height / 2 };
+  const strandDrag = dragSteps("touch", 82, ogc, { x: ogc.x, y: ogc.y + 20 });
+  strandDrag.pop(); // never lifted: the grip is gone before it could be
+  await gesture(strandDrag);
+  const strandLifted = await dragState();
+  const chevron = page
+    .locator("section[aria-label=Layers]")
+    .getByRole("button", { name: /^Collapse “Layer/ });
+  await chevron.first().tap();
+  await page.waitForTimeout(200);
+  const stranded = await dragState();
+  await page.screenshot({ path: `${OUT}/19c-drag-collapsed.png` });
+  await page
+    .locator("section[aria-label=Layers]")
+    .getByRole("button", { name: /^Expand “Layer/ })
+    .first()
+    .tap();
+  await page.waitForTimeout(200);
+  const og2 = await objectGrip();
+  const og2c = { x: og2.x + og2.width / 2, y: og2.y + og2.height / 2 };
+  const nextDrag = dragSteps("touch", 83, og2c, { x: og2c.x, y: og2c.y + 20 });
+  const nextEnd = nextDrag.pop();
+  await gesture(nextDrag);
+  const nextLifted = await dragState();
+  await gesture([{ ...nextEnd, type: "cancel" }]);
+  await page.waitForTimeout(100);
+  check(
+    strandLifted.ghost &&
+      !stranded.ghost &&
+      !stranded.cursor &&
+      nextLifted.ghost &&
+      !(await dragState()).ghost,
+    `[sim] a row drag ends when a collapse removes its grip (after the collapse ${JSON.stringify(stranded)}), and the next drag lifts (${nextLifted.ghost})`,
+  );
+
   // 20. Autosave: a reload brings back the document and its name.
   const objectsBeforeReload = await objects();
   await page.waitForTimeout(3500); // the 3 s debounce
