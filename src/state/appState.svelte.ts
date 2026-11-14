@@ -337,17 +337,52 @@ export const app = new AppState();
 let gestureCancel: (() => void) | null = null;
 let gestureTool: ToolId | null = null;
 
+/** Counts tool gestures, so an async edit can tell one that began after it was issued (and must
+ *  not cancel) from one that was already running (invariant 15). */
+let gestureSerial = 0;
+/** Released when the running tool gesture ends, however it ends. */
+let gestureWaiters: (() => void)[] = [];
+
 export function registerGestureCancel(fn: (() => void) | null, toolId: ToolId | null = null): void {
   gestureCancel = fn;
   gestureTool = fn ? toolId : null;
+  if (fn) gestureSerial += 1;
+  else releaseGestureWaiters();
 }
 
+/** Called first by every store action that edits the document (invariant 15). It also settles the
+ *  typing bracket (`settleTyping`), so the edit is an undo step of its own, after the typing. */
 export function cancelActiveGesture(): void {
+  cancelToolGesture();
+  settleTyping();
+}
+
+/** `cancelActiveGesture` without settling the typing bracket — for the paths that are part of the
+ *  typing (a title's reshape, entering a session, a panel drag joining it, review L2) or that
+ *  leave the session themselves first (undo, redo, replacing the document). */
+function cancelToolGesture(): void {
   const fn = gestureCancel;
   gestureCancel = null;
   gestureTool = null;
   fn?.();
   toolSettle?.();
+  if (fn) releaseGestureWaiters();
+}
+
+function releaseGestureWaiters(): void {
+  const waiters = gestureWaiters;
+  gestureWaiters = [];
+  for (const release of waiters) release();
+}
+
+/** Waits until no tool gesture newer than `serial` is running; true if it had to wait. */
+async function gestureAfter(serial: number): Promise<boolean> {
+  let waited = false;
+  while (gestureCancel && gestureSerial > serial) {
+    waited = true;
+    await new Promise<void>((release) => gestureWaiters.push(release));
+  }
+  return waited;
 }
 
 /** Set once by `tools/context.ts`: drops the active tool's draft without committing it (spec M4b
@@ -508,17 +543,21 @@ export function beginDocGesture(): number {
  *  `cancelActiveGesture` would then settle the warp and close the bracket this caller believes it
  *  owns, leaving every later value its own undo step. */
 export function beginUiGesture(): number {
-  cancelActiveGesture();
+  cancelToolGesture();
   // A UI bracket still open here is one whose owner already let go but closes late (a TextPanel
   // drag waiting on its outlines, `finishCharDrag`). Joining it would let that late close end this
   // drag partway through (review L1, 2026-10-17): close it now, and this drag gets its own epoch.
   if (app.session.gestureBase !== null && !insideTyping()) endDocGesture();
+  uiJoinedTyping = insideTyping();
   uiGestureEpoch = beginDocGesture();
   return uiGestureEpoch;
 }
 
 /** The epoch of the last bracket a UI control opened. */
 let uiGestureEpoch = -1;
+/** True while a panel drag that began inside the typing bracket runs: it joined that bracket
+ *  (review L2), so its edits must not settle it (`settleTyping`). */
+let uiJoinedTyping = false;
 
 /** True while a panel control's drag holds the open bracket — not a tool's, not the typing
  *  session's (whose own leave runs first in `undo`). */
@@ -534,16 +573,32 @@ export function endDocGesture(): void {
  *  it must not close the bracket the text session owns (review L2, 2026-10-17), exactly as
  *  `endToolGesture` does for a tool. */
 export function endUiGesture(): void {
+  uiJoinedTyping = false;
   if (!insideTyping()) endDocGesture();
 }
 
 /** The character drag's outline commit is async. Closing the bracket in `pointerup` would land
  *  that commit outside it, as its own undo step. */
 export function finishCharDrag(): void {
+  uiJoinedTyping = false;
   const epoch = gestureEpoch;
   void titleInFlight().then(() => {
     if (gestureEpoch === epoch && !insideTyping()) endDocGesture();
   });
+}
+
+/** A tool's own `beginGesture` (through `ToolContext`). Inside the canvas text session it joins
+ *  the typing bracket, so a character drag stays part of the session's one undo step (invariant
+ *  49). The panel field's bracket is different: the press that began this gesture blurred that
+ *  field, so its burst is over, but the field closes the bracket only after awaiting its commit —
+ *  joining it let that late close end this drag partway, and every later move became an undo step
+ *  of its own. The typing bracket is closed now, and the tool gets one of its own. */
+export function beginToolGesture(): void {
+  if (insideTyping() && !app.textEdit) {
+    titleTyping = false;
+    endDocGesture();
+  }
+  beginDocGesture();
 }
 
 /** A tool's own `endGesture` (through `ToolContext`). A tool gesture inside the typing bracket —
@@ -561,7 +616,7 @@ export function undo(): void {
     return;
   }
   leaveTextEdit(false);
-  cancelActiveGesture();
+  cancelToolGesture();
   // Mid-drag in a panel control the undo would close its bracket and leave every later value its
   // own step (review L1, 2026-10-17). The drag owns the document until it lets go.
   if (insideUiGesture()) return;
@@ -576,7 +631,7 @@ export function redo(): void {
     return;
   }
   leaveTextEdit(false);
-  cancelActiveGesture();
+  cancelToolGesture();
   if (insideUiGesture()) return;
   if (!canRedo(app.session.history)) return;
   discardToolDraft();
@@ -590,7 +645,7 @@ export function replaceDocument(
   saved: boolean,
 ): void {
   leaveTextEdit(false);
-  cancelActiveGesture();
+  cancelToolGesture();
   discardToolDraft();
   app.selection = [];
   app.propsOverride = null;
@@ -1871,6 +1926,8 @@ export function commitBrushStroke(outline: readonly Vec[]): Promise<void> {
       // on the RUNNING gesture's tool, not `app.toolId`: a key press mid-drag makes them differ,
       // and any other tool's drag would commit from its base on its next move, erasing this one.
       if (gestureTool !== "brush") cancelActiveGesture();
+      // A stroke landing after a text session began is not part of its typing.
+      else settleTyping();
       const shape: PathShape = { kind: "path", id: "", transform: IDENTITY, style, subpaths };
       commitDoc(addShape(app.doc, target, shape).doc);
     } catch {
@@ -1974,15 +2031,17 @@ export function selectedTitle(): PathShape | null {
  *  the "one outline at a time" property the guard exists for, while making the **last** intent the
  *  one that lands. */
 let queuedPatch: Partial<TextMeta> | null = null;
-/** The title the queued patch was meant for. A patch that is still queued when the selection moves
- *  on is dropped, never applied to whatever title is selected by then — a keystroke typed into one
- *  title would otherwise land on the next (spec M22 §3, leaving on a selection change). */
+/** The title the queued patch was meant for, never whatever title is selected when it drains. A
+ *  committing edit lands there if it is still a title; a live keystroke still queued when the
+ *  selection moves on is dropped — its burst's own commit carries the text (spec M22 §3). */
 let queuedTarget: string | null = null;
 
 /** Newest wins, merged — but only for the same title: a patch meant for another title replaces
  *  the queue, or one title's pending change would be applied to the next. */
-function enqueueTitlePatch(patch: Partial<TextMeta>): void {
-  const target = selectedTitle()?.id ?? null;
+function enqueueTitlePatch(
+  patch: Partial<TextMeta>,
+  target: string | null = selectedTitle()?.id ?? null,
+): void {
   queuedPatch =
     queuedPatch !== null && queuedTarget === target ? { ...queuedPatch, ...patch } : { ...patch };
   queuedTarget = target;
@@ -2010,16 +2069,28 @@ let titleQuiet = false;
 /** A character drag is itself the tool gesture. Cancelling it aborts the drag on the first move. */
 let titleKeepGesture = false;
 
-/** Resolves "stale" when the outline was dropped because the document moved while the font
+/** The title `id`, if it still exists and is still a title. */
+function titleById(id: string | null): PathShape | null {
+  const n = id === null ? undefined : findNode(app.doc, id)?.node;
+  return n && n.kind === "path" && n.text ? n : null;
+}
+
+/** Re-outlines title `targetId` — the title that was selected when the edit was MADE, never
+ *  whatever is selected when the font resolves (review 2026-11-14): a number field commits on the
+ *  blur a canvas press causes, and that press's `down` (selecting another object, starting a drag)
+ *  runs before the load does.
+ *
+ *  Resolves "stale" when the outline was dropped because the document moved while the font
  *  loaded: a patch queued behind it was made against that same moved document. */
 async function reshapeTitle(
+  targetId: string | null,
   patch: Partial<TextMeta>,
   quiet = false,
   keepGesture = false,
   caret?: number,
 ): Promise<"stale" | undefined> {
   if (titleRunning) {
-    enqueueTitlePatch(patch);
+    enqueueTitlePatch(patch, targetId);
     // A burst that ends on a live keystroke must stay quiet when it drains, and one that ends on
     // the commit must not — so the flag follows the newest arrival, like the patch itself.
     titleQuiet = quiet;
@@ -2027,8 +2098,12 @@ async function reshapeTitle(
     titleCaret = caret;
     return;
   }
-  if (!keepGesture) cancelActiveGesture();
-  const target = selectedTitle();
+  // Not `cancelActiveGesture`: a keystroke is part of the typing bracket it would settle.
+  if (!keepGesture) cancelToolGesture();
+  // A tool gesture registered after this point began after the edit was made: it is waited for,
+  // not cancelled (below).
+  const issued = gestureSerial;
+  const target = titleById(targetId);
   if (!target?.text) return;
   const meta = withFace({
     ...target.text,
@@ -2043,17 +2118,11 @@ async function reshapeTitle(
     // An edit to the string moves characters: overrides and the picked character follow theirs
     // (spec M22 §4), rather than staying at the same index.
     meta.overrides = remapOverrides(target.text.text, meta.text, meta.overrides, caret);
-    // In a canvas session `charSel` is derived from the field's selection, which is already in
-    // the new text: remapping it again moved it onto the neighbour (review L2).
-    if (app.charSel !== null && app.textEdit?.id !== target.id) {
-      app.charSel = remapIndex(target.text.text, meta.text, app.charSel, caret);
-    }
   } else {
     meta.overrides = Object.fromEntries(
       Object.entries(meta.overrides).filter(([k]) => Number(k) < len),
     );
   }
-  if (app.charSel !== null && app.charSel >= len) app.charSel = null;
   // Invariant 1: an edit that changes nothing must not outline, commit or push an undo step.
   // Re-picking the current font, or tapping the alignment button already on, reached here.
   if (sameMeta(meta, target.text)) return;
@@ -2069,37 +2138,67 @@ async function reshapeTitle(
   const id = target.id;
   titleRunning = true;
   let noGlyphs = false;
-  const subpaths = await withFont(
-    meta,
-    (f) => {
-      noGlyphs = noGlyphsFor(f, meta.text);
-      return noGlyphs ? [] : outlineText(f, meta);
-    },
-    quiet,
-  ).finally(() => {
+  let subpaths: Subpath[] | null;
+  try {
+    subpaths = await withFont(
+      meta,
+      (f) => {
+        noGlyphs = noGlyphsFor(f, meta.text);
+        return noGlyphs ? [] : outlineText(f, meta);
+      },
+      quiet,
+    );
+    if (!subpaths) return;
+    if (noGlyphs) {
+      if (!quiet) notify("error", "This font has no letters for that text.");
+      return;
+    }
+    // A live keystroke still follows the selection (invariant 49): when it moved, the burst's own
+    // commit (`endTextEdit`, the panel field's blur) writes the whole text and reports, so the
+    // keystroke is dropped quietly. A committing edit lands on its own title whatever is selected.
+    if (app.doc !== before || (quiet && app.selection !== beforeSel)) {
+      if (!quiet) notify("info", "The document changed while the font loaded — try that again.");
+      // Only a moved DOCUMENT takes the queue with it (review M8). A moved selection alone does
+      // not: a patch queued for the newly selected title is still good, and the drain's target
+      // check drops a keystroke meant for the old title.
+      return app.doc !== before ? "stale" : undefined;
+    }
+    if (subpaths.length === 0) {
+      // The importer drops a path with no subpaths (the M2 constraint), so an empty title may not
+      // be written. The old outlines stay until there is something to replace them with.
+      if (!quiet) notify("info", "A title needs at least one character.");
+      return;
+    }
+    // A tool gesture begun after the edit was made — the very press whose blur committed it — is
+    // not cancelled: it is waited for. Writing under it would not work either, since it commits
+    // from its own base (invariant 15) and would wipe the edit on its next move. Once it ends, the
+    // edit lands as its own undo step, provided the title's text is still what it was made from
+    // (the drag may have moved the title; that is kept).
+    if (!keepGesture && (await gestureAfter(issued))) {
+      const now = titleById(id);
+      if (now?.text !== target.text || (quiet && selectedTitle()?.id !== id)) {
+        if (!quiet) notify("info", "The title changed while the font loaded — try that again.");
+        return "stale";
+      }
+    }
+  } finally {
     titleRunning = false;
-  });
-  if (!subpaths) return;
-  if (noGlyphs) {
-    if (!quiet) notify("error", "This font has no letters for that text.");
-    return;
   }
-  if (app.doc !== before || app.selection !== beforeSel) {
-    // Quiet for a live keystroke, like the queued drop in `reshapeTitleDraining`: the burst's own
-    // commit (`endTextEdit`, the panel field's blur) writes the whole text and reports.
-    if (!quiet) notify("info", "The selection changed while the font loaded — try that again.");
-    // Only a moved DOCUMENT takes the queue with it (review M8). A moved selection alone does not:
-    // a patch queued for the newly selected title is still good, and the drain's target check
-    // drops one meant for the old title.
-    return app.doc !== before ? "stale" : undefined;
+  if (!keepGesture) cancelToolGesture();
+  // An edit landing on a title other than the selected one is no part of the selected title's
+  // typing: settled out of its bracket like any other document edit.
+  if (selectedTitle()?.id !== id) settleTyping();
+  // The picked character follows its letter only once the edit is accepted: moved before the
+  // checks above, every refused keystroke shifted it again (1→2→4→6→null). It belongs to the
+  // selected title, which may no longer be this one.
+  if (selectedTitle()?.id === id) {
+    if (patch.text !== undefined && app.charSel !== null && app.textEdit?.id !== id) {
+      // In a canvas session `charSel` is derived from the field's selection, which is already in
+      // the new text: remapping it again moved it onto the neighbour (review L2).
+      app.charSel = remapIndex(target.text.text, meta.text, app.charSel, caret);
+    }
+    if (app.charSel !== null && app.charSel >= len) app.charSel = null;
   }
-  if (subpaths.length === 0) {
-    // The importer drops a path with no subpaths (the M2 constraint), so an empty title may not
-    // be written. The old outlines stay until there is something to replace them with.
-    if (!quiet) notify("info", "A title needs at least one character.");
-    return;
-  }
-  if (!keepGesture) cancelActiveGesture();
   commitDoc(
     mapNodes(app.doc, [id], (n) => (n.kind === "path" ? { ...n, subpaths, text: meta } : n)),
   );
@@ -2151,15 +2250,15 @@ export function titleInFlight(): Promise<void> {
 async function drainTitleQueue(): Promise<void> {
   while (queuedPatch !== null && !titleRunning) {
     const next = queuedPatch;
+    const target = queuedTarget;
     queuedPatch = null;
-    if (queuedTarget !== (selectedTitle()?.id ?? null)) {
-      // Said out loud like the in-flight case, except for a live keystroke (quiet): the burst's
-      // own commit reports.
-      if (!titleQuiet)
-        notify("info", "The selection changed while the font loaded — try that again.");
+    // A live keystroke is dropped once the selection has moved on (its burst's own commit
+    // reports); a committing edit goes to its own title unless that is no longer a title.
+    if (titleQuiet ? target !== (selectedTitle()?.id ?? null) : !titleById(target)) {
+      if (!titleQuiet) notify("info", "The title changed while the font loaded — try that again.");
       break;
     }
-    if ((await reshapeTitle(next, titleQuiet, titleKeepGesture, titleCaret)) === "stale") {
+    if ((await reshapeTitle(target, next, titleQuiet, titleKeepGesture, titleCaret)) === "stale") {
       dropTitleQueue();
       break;
     }
@@ -2183,9 +2282,12 @@ function reshapeTitleDraining(
   titleQuiet = quiet;
   titleKeepGesture = keepGesture;
   titleCaret = caret;
+  // The title the edit is made for is captured now, not when the font resolves.
+  const target = selectedTitle()?.id ?? null;
   const work = (async () => {
-    if ((await reshapeTitle(patch, quiet, keepGesture, caret)) === "stale") dropTitleQueue();
-    else await drainTitleQueue();
+    if ((await reshapeTitle(target, patch, quiet, keepGesture, caret)) === "stale") {
+      dropTitleQueue();
+    } else await drainTitleQueue();
   })().finally(() => {
     if (titleWork === work) titleWork = null;
   });
@@ -2520,11 +2622,24 @@ function insideTyping(): boolean {
   return titleTyping && app.session.gestureBase !== null && gestureEpoch === titleTypingEpoch;
 }
 
-/** Closes the bracket now — after an awaited commit, or when a leave must not wait. */
+/** Closes the typing bracket — the panel field's or the canvas session's — before a document edit
+ *  that is not part of the typing (review 2026-11-14). Inside it, a Delete, a flip or a lock
+ *  joined the burst's one undo step, and one that removed the title left the typed text in no
+ *  history state at all. The session itself stays open: whether it ends is still invariant 49's
+ *  leave rules, and its next keystroke opens a new bracket (`startTitleTyping`). Not while a panel
+ *  drag that joined the bracket runs (review L2): its values are part of it. */
+function settleTyping(): void {
+  if (insideTyping() && !uiJoinedTyping) endDocGesture();
+}
+
+/** Closes the bracket now — after an awaited commit, or when a leave must not wait. Only the
+ *  bracket typing opened: one something else opened since (a tool's, a panel drag's) is its
+ *  owner's to close, as `endToolGesture` and `endUiGesture` already respect. */
 export function endTitleTyping(): void {
   if (!titleTyping) return;
+  const inside = insideTyping();
   titleTyping = false;
-  endDocGesture();
+  if (inside) endDocGesture();
 }
 
 /** Closes the bracket once the outline drain settles, and only if no newer gesture began meanwhile
@@ -2593,7 +2708,7 @@ export function beginTextEdit(id: string, at: Vec | "all"): void {
   // An `endTextEdit` still awaiting its commit must not end the session entered now.
   editSeq++;
   endingEdit = null;
-  cancelActiveGesture();
+  cancelToolGesture();
   setSelection([id]);
   // A hidden or locked title cannot be selected (invariant 39), so it cannot be edited either.
   if (app.selection.length !== 1 || app.selection[0] !== id) return;

@@ -1,6 +1,6 @@
 import {
   app,
-  beginDocGesture,
+  beginToolGesture,
   beginTextEdit,
   endTextEdit,
   setTextSelection,
@@ -47,7 +47,7 @@ export const storeContext: ToolContext = {
   setTool,
   setSelection,
   commit: commitDoc,
-  beginGesture: beginDocGesture,
+  beginGesture: beginToolGesture,
   endGesture: endToolGesture,
   finishCharDrag,
   prefs: () => app.prefs,

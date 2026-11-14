@@ -27,7 +27,7 @@ const ALIGNS: readonly string[] = ["left", "center", "right"];
 /** The same ceiling `parse.ts` puts on every coordinate and length (invariant 8): `fmt`'s
  *  6-decimal rounding overflows to Infinity well before this, and a title is re-outlined at its
  *  size, so an unbounded size would produce a file that cannot be written back. */
-const MAX_TEXT_NUM = 1e9;
+export const MAX_TEXT_NUM = 1e9;
 /** A title is a title. Past this the next keystroke would outline tens of thousands of glyphs. */
 export const MAX_TEXT_LENGTH = 2000;
 const KEYS: readonly (keyof CharOverride)[] = ["r", "s", "dx", "dy", "k"];
