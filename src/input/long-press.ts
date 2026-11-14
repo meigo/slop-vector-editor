@@ -21,14 +21,23 @@ export const LONG_PRESS_MS = 500;
 export const LONG_PRESS_SLOP = 10;
 
 export type LongPress = {
-  start(id: number, at: Pt): void;
+  /** `dragPx`: the tool's own drag threshold (`MIN_DRAG_PX`) when the press is also a tool press.
+   *  A move that far — measured as `movedEnough` measures it — is where the tool starts a drag, so
+   *  the press stops being a long press there instead of at the slop (review 2026-11): otherwise a
+   *  slow drag held for the hold time was rolled back and a menu opened. */
+  start(id: number, at: Pt, dragPx?: number): void;
   move(id: number, at: Pt): void;
   end(id: number): void;
   cancel(): void;
 };
 
 export function createLongPress(onFire: (at: Pt) => void): LongPress {
-  let pending: { id: number; at: Pt; timer: ReturnType<typeof setTimeout> } | null = null;
+  let pending: {
+    id: number;
+    at: Pt;
+    dragPx: number | undefined;
+    timer: ReturnType<typeof setTimeout>;
+  } | null = null;
 
   const cancel = () => {
     if (pending) clearTimeout(pending.timer);
@@ -36,19 +45,22 @@ export function createLongPress(onFire: (at: Pt) => void): LongPress {
   };
 
   return {
-    start(id, at) {
+    start(id, at, dragPx) {
       cancel();
       const timer = setTimeout(() => {
         pending = null;
         onFire(at);
       }, LONG_PRESS_MS);
-      pending = { id, at, timer };
+      pending = { id, at, dragPx, timer };
     },
     move(id, at) {
       if (!pending || pending.id !== id) return;
+      const dx = at.x - pending.at.x;
+      const dy = at.y - pending.at.y;
       if (
-        Math.abs(at.x - pending.at.x) > LONG_PRESS_SLOP ||
-        Math.abs(at.y - pending.at.y) > LONG_PRESS_SLOP
+        Math.abs(dx) > LONG_PRESS_SLOP ||
+        Math.abs(dy) > LONG_PRESS_SLOP ||
+        (pending.dragPx !== undefined && Math.hypot(dx, dy) >= pending.dragPx)
       ) {
         cancel();
       }

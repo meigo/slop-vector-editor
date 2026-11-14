@@ -36,7 +36,7 @@
   import { storeContext } from "../tools/context";
   import { TOOLS } from "../tools/registry";
   import { titleAt } from "../tools/text-tool";
-  import type { Tool, ToolEvent } from "../tools/tool";
+  import { MIN_DRAG_PX, type Tool, type ToolEvent } from "../tools/tool";
   import NodeView from "./NodeView.svelte";
   import Overlay from "./Overlay.svelte";
   import TextEditField from "./TextEditField.svelte";
@@ -325,7 +325,8 @@
     }
     const tool = TOOLS[app.toolId];
     if (e.pointerType !== "mouse" && pointers.size === 1 && opensContextMenu(app.toolId)) {
-      longPress.start(e.pointerId, { x: e.clientX, y: e.clientY });
+      // Disarmed where the tool's press becomes a drag, so a slow drag is never rolled back.
+      longPress.start(e.pointerId, { x: e.clientX, y: e.clientY }, MIN_DRAG_PX);
     }
     gesture = { kind: "tool", pointerId: e.pointerId, tool };
     tool.down(storeContext, toolEvent(e));
