@@ -3838,3 +3838,52 @@ A high-effort review of `c1ce1fc..HEAD` (the post-M24 ports, not the whole codeb
   `pointerdown`, so no native blur), a press on the panel background keeps the hex field focused
   and a press on Undo blurs it, with the typed hex committed. Not checked: a real trackpad pinch
   in Chrome (unit-tested only), the iPad's own no-blur tap (checklist), a real IME.
+
+## 2026-11-14 — Full code review: 32 fixes
+
+A whole-codebase review (six reviewers, one per area, every file read in full) found 31 issues,
+some covering several bugs, so 32 fixes in all, in five agent worktrees merged here; every fix but
+one is tested (Vitest or a `test:ipad` check that fails without it).
+
+- **Tools and input:** a character drag on a rotated, flipped or group-scaled title moves the right
+  way (delta through the title's inverse linear matrix). Node tool: a cancelled press (a pinch's
+  first finger, a long press) restores the selection, node target and node selection it changed;
+  a Shift-drag from an unselected node adds it and drags the union. Warp: a press away from the
+  cage acts on the lift, so a pinch neither commits the warp nor reselects; a knob does nothing
+  until 2 px of travel, and handles keep their grab offset — a tap no longer bakes live shapes
+  into paths. The long press now cancels once a Select/Node press moves past `MIN_DRAG_PX`
+  (it rolled back a slow drag and opened the menu). Pen: Backspace mid-pull clears the pull, and a
+  resumed path copies its nodes (it could write into the document's own node objects). Select: a
+  second-tap press that becomes a drag selects what it hit first.
+- **Store and text:** a typed title value (Size, Spacing, …) lands on the title it was typed for,
+  even when the committing click selects another object, and no longer cancels the drag that
+  click starts (it waits for it and lands as its own step). A tool gesture closes the panel's
+  typing bracket and opens its own, so a drag after typing is one undo step, not one per move.
+  A document edit during a canvas text session closes the typing step first, so undo brings the
+  typed text back. The picked character moves only on an accepted edit. The panel title field
+  is no longer bound to the document while focused (no snap-back, no caret jump). NumberField
+  swallows a click only after a mouse drag. Size/Spacing are clamped to `MAX_TEXT_NUM`.
+- **Document and geometry:** Simplify fits the drawn curve (dense samples, corners over 75° kept,
+  normalised scale) — it used to fit anchors only, ignoring handles, and reshaped curves.
+  `mapNodes` looks inside a selected group that `fn` leaves unchanged, so a selected child is
+  reached; opacity/hide/lock repeat until stable. Inserting a node demotes a symmetric neighbour
+  whose handles no longer mirror to smooth. Scale drawing leaves a node it cannot resize entirely
+  alone (its stroke was scaled).
+- **Import and saving:** `native` is strict (`svg/native.ts`, invariant 10). Autosave retries a
+  failed write once and keeps it pending for the next flush. Reported now: unreadable title or
+  polygon data, stylesheets anywhere, unsupported colours (`oklch()`, `var()`, …), a hidden or
+  transformed root, out-of-range path numbers; `visibility="collapse"` is hidden; a page in
+  mm/in/pt without a viewBox becomes CSS px; `&constructor;` stays as written.
+- **Dialogs, Layers, smoke script:** Export PNG's Cancel drops the render and closes only its own
+  dialog. Document settings keeps the anchor grid's space in Scale drawing, and Export's refusal
+  line keeps its row. A layer row drag ends when a collapse removes its grip. Two `test:ipad`
+  checks could pass while their bug was present (the pinch "does not undo", the Text tool's focus) —
+  both now compare what the bug would change; three new checks (31 in all).
+- Left as found: a Text tool character drag started while a typed number waits for a gesture
+  freezes until lift; a keystroke still loading after a settled edit may land as its own step; a
+  colour/number drag right after panel typing can still be closed by the field's late close
+  (fixing it conflicts with review L2). Simplify's straight edges come back with collinear
+  handles. XML comments are invisible to the native check.
+- Checked: `npm test` 1575 in 101 files; build 0/0, four chunks; lint; `test:ipad` 31 checks.
+  Not checked in a browser: most tool fixes (unit-tested through the fake context). Owed on the
+  iPad: see the checklist's "Full-review fixes" section.
