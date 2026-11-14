@@ -597,8 +597,12 @@ export function parseSvg(src: string): ParseResult {
       }
       case "path": {
         // An intact polygon of ours comes back live; anything else stays a path (spec M2c §7.2).
+        // An attribute that doesn't validate is reported: Save would write it away. A valid one
+        // whose outline no longer matches is stale — the `d` was reshaped elsewhere — and quietly
+        // left behind, since the drawing it would restore is no longer the file's.
         const poly =
           a["data-sv-polygon"] !== undefined ? parsePolygonAttr(a["data-sv-polygon"]) : null;
+        if (a["data-sv-polygon"] !== undefined && !poly) drop("unreadable polygon data");
         if (poly && outlineMatches(a.d ?? "", poly)) {
           return {
             kind: "polygon",
@@ -615,13 +619,15 @@ export function parseSvg(src: string): ParseResult {
         const node = pathNode(subpaths, newId(), label, transform, style(i2, opacity));
         // Spec M10 §7: the file's `d` is authoritative — unlike a polygon, a title is NOT
         // regenerated to validate it, because regenerating needs a font that may be missing.
-        // A malformed attribute leaves an ordinary path; the artwork is never lost.
+        // A malformed attribute leaves an ordinary path; the artwork is never lost, but the text
+        // is, on the next save, so it is reported.
         if (node && a["data-sv-text"] !== undefined) {
           const opts = parseTextOpts(a["data-sv-text-opts"] ?? "");
           const text = a["data-sv-text"];
-          // Past the cap it stays ordinary artwork: nothing is lost, only re-typeability, and a
-          // 200 KB string would outline hundreds of thousands of glyphs on the next keystroke.
-          if (opts && [...text].length <= MAX_TEXT_LENGTH) {
+          // Past the cap it stays ordinary artwork: only re-typeability is lost, and a 200 KB
+          // string would outline hundreds of thousands of glyphs on the next keystroke.
+          if (!opts || [...text].length > MAX_TEXT_LENGTH) drop("unreadable title data");
+          else {
             (node as PathShape).text = {
               ...opts,
               text,

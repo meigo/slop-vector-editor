@@ -473,7 +473,8 @@ describe("live polygons", () => {
     const d = polygonD({ cx: 0, cy: 0, rx: 10, ry: 10, sides: 5, star: false, innerRatio: 0.5 });
     const back = parseSvg(`<svg><path d="${d}" data-sv-polygon="5 0 0.5 0 0 10 -10"/></svg>`);
     expect(back.doc.layers[0].children[0].kind).toBe("path");
-    expect(back.dropped).toEqual([]);
+    // Reported (review 2026-11-14): a save would write the attribute away.
+    expect(back.dropped).toEqual(["unreadable polygon data"]);
   });
 
   it("validates the polygon attribute", () => {

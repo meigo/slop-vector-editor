@@ -15,6 +15,39 @@ describe("xml entities", () => {
 const svg = (body: string, root = 'width="100" height="100"') =>
   `<svg xmlns="http://www.w3.org/2000/svg" ${root}>${body}</svg>`;
 
+describe("unreadable title and polygon data", () => {
+  const d = "M0 0 L10 0 L10 10 Z";
+  it("reports a data-sv-text whose options fail validation", () => {
+    const r = parseSvg(svg(`<path d="${d}" data-sv-text="Hi" data-sv-text-opts="nonsense"/>`));
+    expect(r.dropped).toContain("unreadable title data");
+  });
+
+  it("reports a title too long to keep its text", () => {
+    const opts = "24 0 left 0 0 0 0 0"; // a valid set: `short` below keeps its text
+    const short = parseSvg(
+      svg(`<path d="${d}" data-sv-text="Hi" data-sv-font="x" data-sv-text-opts="${opts}"/>`),
+    );
+    const long = parseSvg(
+      svg(
+        `<path d="${d}" data-sv-text="${"a".repeat(2001)}" data-sv-font="x" data-sv-text-opts="${opts}"/>`,
+      ),
+    );
+    expect(short.dropped).toEqual([]);
+    expect(long.dropped).toContain("unreadable title data");
+  });
+
+  it("reports a data-sv-polygon that fails validation", () => {
+    const r = parseSvg(svg(`<path d="${d}" data-sv-polygon="3 0 0.5 0 0 -1 5"/>`));
+    expect(r.dropped).toContain("unreadable polygon data");
+  });
+
+  it("keeps a valid polygon attribute whose outline was edited elsewhere a quiet plain path", () => {
+    const r = parseSvg(svg(`<path d="${d}" data-sv-polygon="3 0 0.5 0 0 5 5"/>`));
+    expect(r.dropped).toEqual([]);
+    expect(r.doc.layers[0].children[0].kind).toBe("path");
+  });
+});
+
 describe("stylesheets", () => {
   it("reports a <style> inside <defs> or any other skipped element", () => {
     for (const body of [
