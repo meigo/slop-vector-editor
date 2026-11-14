@@ -1,7 +1,7 @@
 import { findNode } from "../doc/tree";
 import { nodeBounds } from "../geom/bounds";
 import { hitTest } from "../geom/hit";
-import { applyMat, IDENTITY, invert, multiply } from "../geom/mat";
+import { applyMat, IDENTITY, invert, multiply, type Mat } from "../geom/mat";
 import { isDoubleTap, type Tap } from "../input/double-tap";
 import { movedEnough, pointerTolerance, type Tool, type ToolContext, type ToolEvent } from "./tool";
 
@@ -36,6 +36,15 @@ function selectedTitleAt(ctx: ToolContext, e: ToolEvent): string | null {
     : null;
 }
 
+/** The inverse of a title's world matrix with its translation dropped: it maps a travel on the
+ *  page to the same travel in the title's own space. Null when the matrix is singular. */
+function ownLinear(ctx: ToolContext, id: string): Mat | null {
+  const found = findNode(ctx.doc(), id);
+  if (!found) return null;
+  const inv = invert(multiply(found.parent, found.node.transform));
+  return inv && [inv[0], inv[1], inv[2], inv[3], 0, 0];
+}
+
 /** The Text tool (spec M10 §6, M22 §3). A click on a title edits it on the canvas — caret at the
  *  click, Shift extends, a double tap selects the word, a drag selects from the press — and a click
  *  on empty canvas places a new title, or, while editing, only leaves. A press on the single
@@ -44,7 +53,14 @@ export function createTextTool(): Tool {
   /** What the current press is doing, decided on pointer-down. */
   let press:
     | { kind: "place"; start: ToolEvent }
-    | { kind: "char"; start: ToolEvent; base: { dx: number; dy: number } }
+    | {
+        kind: "char";
+        start: ToolEvent;
+        base: { dx: number; dy: number };
+        /** Page travel to the title's own space, where an override's dx/dy apply (`charMatrix`
+         *  in font.ts): the inverse of its world matrix's linear part. Null when singular. */
+        toOwn: Mat | null;
+      }
     | { kind: "text"; start: ToolEvent; index: number | null }
     /** A touch press that leaves the session, or enters a title, on the lift (review M3): the
      *  first finger of a pinch reaches the tool before the second makes it a pinch. */
@@ -70,6 +86,18 @@ export function createTextTool(): Tool {
     ctx.setTextSelection(from, ctx.textIndexAt(e.doc) ?? edit.focus);
   }
 
+  /** Sets the character's offset to its base plus the travel since the press, in the title's own
+   *  space. A singular title matrix moves nothing (invariant 26). */
+  function dragChar(
+    ctx: ToolContext,
+    p: { start: ToolEvent; base: { dx: number; dy: number }; toOwn: Mat | null },
+    e: ToolEvent,
+  ) {
+    if (!p.toOwn) return;
+    const d = applyMat(p.toOwn, { x: e.doc.x - p.start.doc.x, y: e.doc.y - p.start.doc.y });
+    ctx.setCharOffset(p.base.dx + d.x, p.base.dy + d.y);
+  }
+
   return {
     id: "text",
     hint: "Click a title to edit it · click empty canvas to place one · Esc finishes",
@@ -86,7 +114,7 @@ export function createTextTool(): Tool {
       // A press on the one selected character drags it (spec M10 §6); the store keeps the editing
       // session's bracket open across it.
       if (edit && sel !== null && ctx.charAtPoint(e.doc) === sel) {
-        press = { kind: "char", start: e, base: ctx.charOffset() };
+        press = { kind: "char", start: e, base: ctx.charOffset(), toOwn: ownLinear(ctx, edit.id) };
         lastTap = null;
         ctx.beginGesture();
         return;
@@ -144,10 +172,7 @@ export function createTextTool(): Tool {
       const p = press;
       if (p?.kind === "text") dragSelect(ctx, p, e);
       if (p?.kind !== "char" || !movedEnough(p.start.screen, e.screen)) return;
-      ctx.setCharOffset(
-        p.base.dx + (e.doc.x - p.start.doc.x),
-        p.base.dy + (e.doc.y - p.start.doc.y),
-      );
+      dragChar(ctx, p, e);
     },
 
     up(ctx: ToolContext, e: ToolEvent) {
@@ -161,12 +186,7 @@ export function createTextTool(): Tool {
         // fire at the final position — the browser coalesces moves, and the last one can be well
         // behind the release point — so without this the letter stops short of where it was
         // dropped, by however much the last move lagged.
-        if (moved) {
-          ctx.setCharOffset(
-            p.base.dx + (e.doc.x - p.start.doc.x),
-            p.base.dy + (e.doc.y - p.start.doc.y),
-          );
-        }
+        if (moved) dragChar(ctx, p, e);
         ctx.finishCharDrag();
         if (!moved) {
           // A click on the selected character that never dragged is an ordinary click in the text.
