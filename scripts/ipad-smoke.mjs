@@ -405,8 +405,17 @@ try {
     `[sim] a two-finger tap whose fingers drift a few px undoes and leaves the zoom (${zt}, ${ztAfter}), pan and angle as they were`,
   );
 
+  // The document itself, read from what the canvas draws — independent of the view. The undo stack
+  // now holds the corner resize (check 4) on top: an undo would shrink the rectangle back, which
+  // neither the object count nor the Undo button's title would show.
+  const drawing = () =>
+    canvas.evaluate((h) =>
+      [...h.querySelectorAll(":scope > svg > g[transform] > g > *")]
+        .map((e) => e.outerHTML)
+        .join(""),
+    );
   const z0 = await zoom();
-  const undo0 = await undoTitle();
+  const doc0 = await drawing();
   const pinch = [
     { type: "down", id: 50, kind: "touch", x: c.x - 40, y: c.y },
     { type: "down", id: 51, kind: "touch", x: c.x + 40, y: c.y, wait: 15 },
@@ -421,7 +430,7 @@ try {
   await page.waitForTimeout(250);
   const z1 = await zoom();
   check(
-    z1 !== z0 && (await undoTitle()) === undo0 && (await objects()) === before,
+    z1 !== z0 && (await drawing()) === doc0 && (await objects()) === before,
     `[sim] a two-finger pinch zooms (${z0} → ${z1}) and does not undo`,
   );
   await page.getByTitle(/^Fit artboard/).tap();
