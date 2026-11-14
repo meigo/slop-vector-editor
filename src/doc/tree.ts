@@ -161,7 +161,8 @@ export function pruneSelection(doc: Doc, ids: readonly string[]): readonly strin
 }
 
 /** Edits nodes by id at any depth. `fn` receives the node's parent matrix; a node that `fn`
- *  replaces is not descended into. Same reference when nothing changes. */
+ *  replaces is not descended into (a moved group carries its selected child once), while one it
+ *  returns unchanged is. Same reference when nothing changes. */
 export function mapNodes(
   doc: Doc,
   ids: readonly string[],
@@ -174,8 +175,13 @@ export function mapNodes(
     const out = children.map((n) => {
       if (set.has(n.id)) {
         const m = fn(n, parent);
-        if (m !== n) hit = true;
-        return m;
+        if (m !== n) {
+          hit = true;
+          return m;
+        }
+        // Left alone, so a selected node inside it is still reached (a group and its own child
+        // can both be selected). A deterministic `fn` that walks the subtree itself changed
+        // nothing in there, so meeting a child again changes nothing either.
       }
       if (n.kind === "group") {
         const inner = walk(n.children, multiply(parent, n.transform));
