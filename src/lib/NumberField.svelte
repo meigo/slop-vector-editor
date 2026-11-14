@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { SCRUB_THRESHOLD_PX, scrubbedValue } from "./scrub";
+  import { clickFollowsDrag, SCRUB_THRESHOLD_PX, scrubbedValue } from "./scrub";
 
   let {
     label,
@@ -60,6 +60,7 @@
   // Non-reactive on purpose: nothing renders from it.
   let scrub: {
     id: number;
+    pointerType: string;
     startX: number;
     startValue: number;
     moved: boolean;
@@ -69,7 +70,14 @@
   function onpointerdown(e: PointerEvent) {
     // A mixed value ("–") has no single number to drag from; typing still works.
     if (value === null || e.button !== 0 || scrub) return;
-    scrub = { id: e.pointerId, startX: e.clientX, startValue: value, moved: false, last: value };
+    scrub = {
+      id: e.pointerId,
+      pointerType: e.pointerType,
+      startX: e.clientX,
+      startValue: value,
+      moved: false,
+      last: value,
+    };
     // No preventDefault: a press that never travels still focuses the field for typing.
     window.addEventListener("pointermove", onpointermove);
     window.addEventListener("pointerup", end);
@@ -120,12 +128,12 @@
     window.removeEventListener("pointermove", onpointermove);
     window.removeEventListener("pointerup", end);
     window.removeEventListener("pointercancel", end);
-    const moved = scrub.moved;
+    const { moved, pointerType } = scrub;
     scrub = null;
     dragging = null;
     if (!moved) return; // a tap: the field is focused for typing, nothing written
     onliveend?.();
-    swallowNextClick();
+    if (clickFollowsDrag(pointerType, e?.type ?? null)) swallowNextClick();
   }
 
   // Clearing the selection removes the field mid-drag; the bracket must still close (invariant 42).

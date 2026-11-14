@@ -22,10 +22,10 @@ entries supersede earlier ones — mark superseded entries).
   imported `google-fonts.json` other than `loadCatalogue`'s dynamic `import()`
   (`src/text/google-catalogue.ts`). The four bundled fonts are content-hashed `.ttf` assets beside
   them.
-- `npm test` — Vitest, node env, no DOM — 1518 tests in 98 files. Only pure logic is unit-tested.
+- `npm test` — Vitest, node env, no DOM — 1575 tests in 101 files. Only pure logic is unit-tested.
 - `npm run test:ipad` — iPad smoke check (`scripts/ipad-smoke.mjs`, Playwright, ported from
   slop-paint 2026-10-01, extended the same day): the app in WebKit (Safari's engine) at iPad Pro 11
-  with touch, in a fresh profile (never the user's autosave) — 28 checks, landscape then portrait.
+  with touch, in a fresh profile (never the user's autosave) — 31 checks, landscape then portrait.
   Starts its own dev server on a free port; `npm run test:ipad -- <url>` checks a URL (e.g. the
   deployed site). Screenshots in `test-results/ipad/` (gitignored); exit 1 on failure. First run
   per machine: `npx playwright install webkit`. **Two strengths of evidence:** real taps
@@ -286,7 +286,10 @@ every user-visible change.
     has `data-sv-version`, i.e. our own export) and nothing was dropped. Otherwise the document
     opens with no handle — the first Save goes through the save picker or the download fallback —
     so a later ⌘S can never silently overwrite an Inkscape/Figma/Illustrator original with our
-    lossy re-export.
+    lossy re-export. **`native` is strict** (`svg/native.ts`, 2026-11-14): the file must hold only
+    what our export writes, `data-sv-version` exactly `"1"`, no stray text and no unused gradient —
+    a file of ours another editor has added `<title>`, ids or `sodipodi:` data to opens as a copy.
+    Nothing extra is reported for it (that would put a notice on most Inkscape files).
 11. **Resize bakes scale into geometry** (spec M2a §1). Move and rotate only touch the matrix.
     Never "simplify" resize into a matrix multiply: strokes would scale. **Scale drawing is the
     exception** (M23, `doc-resize.ts`): it multiplies stroke widths and rect radii by `k`
@@ -335,7 +338,9 @@ every user-visible change.
     palm does not block drawing, only a finger that lands first. Don't chase it again. The
     right-click menu opens only for mouse input; touch and Pencil get a **long press** instead
     (2026-09-30, `input/long-press.ts`: 500 ms still within 10 px; a move, a lift, a second finger
-    or a pinch cancels it). Both routes call the store's `openContextMenu`, so they select alike.
+    or a pinch cancels it; with Select and Node, a move past the tools' own drag threshold —
+    `MIN_DRAG_PX`, 2 px — cancels it too, 2026-11-14, since that press is now a drag the menu
+    would roll back). Both routes call the store's `openContextMenu`, so they select alike.
     **It is armed only for Select and Node** (`opensContextMenu`, review H1): armed with any tool,
     half a second of stillness cancelled the stroke or drag before finding no menu, and a careful
     Brush or Pen stroke lost its ink.

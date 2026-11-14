@@ -405,8 +405,17 @@ try {
     `[sim] a two-finger tap whose fingers drift a few px undoes and leaves the zoom (${zt}, ${ztAfter}), pan and angle as they were`,
   );
 
+  // The document itself, read from what the canvas draws — independent of the view. The undo stack
+  // now holds the corner resize (check 4) on top: an undo would shrink the rectangle back, which
+  // neither the object count nor the Undo button's title would show.
+  const drawing = () =>
+    canvas.evaluate((h) =>
+      [...h.querySelectorAll(":scope > svg > g[transform] > g > *")]
+        .map((e) => e.outerHTML)
+        .join(""),
+    );
   const z0 = await zoom();
-  const undo0 = await undoTitle();
+  const doc0 = await drawing();
   const pinch = [
     { type: "down", id: 50, kind: "touch", x: c.x - 40, y: c.y },
     { type: "down", id: 51, kind: "touch", x: c.x + 40, y: c.y, wait: 15 },
@@ -421,7 +430,7 @@ try {
   await page.waitForTimeout(250);
   const z1 = await zoom();
   check(
-    z1 !== z0 && (await undoTitle()) === undo0 && (await objects()) === before,
+    z1 !== z0 && (await drawing()) === doc0 && (await objects()) === before,
     `[sim] a two-finger pinch zooms (${z0} → ${z1}) and does not undo`,
   );
   await page.getByTitle(/^Fit artboard/).tap();
@@ -522,21 +531,39 @@ try {
 
   // 10. The Text tool: a real tap places a title with "Text" selected (the tap focuses the hidden
   //     field — on the iPad, what raises the keyboard); typing replaces it; a tap on empty canvas
-  //     ends editing and keeps it.
+  //     ends editing and keeps it: the field lets go of focus, the caret goes, and the title stays
+  //     as one new object (that tap only leaves — it does not place a second title).
+  //     The hidden field is checked by its class: the Properties title field is a textarea too.
+  const editing = () =>
+    page.evaluate(() => ({
+      field: !!document.activeElement?.classList.contains("text-edit-field"),
+      caret: document.querySelectorAll(".text-caret").length > 0,
+    }));
+  const objectsBeforeText = await objects();
   await tapTool("Text");
   await tap(at(0.3, 0.75));
   await page.waitForTimeout(800);
-  const focused = await page.evaluate(() => document.activeElement?.tagName === "TEXTAREA");
+  const placed = await editing();
   await page.keyboard.type("Hello");
   await page.waitForTimeout(800);
+  const typing = await editing();
   await tap(at(0.85, 0.15));
   const titled = await until(
     async () => (await page.getByText("Hello", { exact: true }).count()) > 0,
   );
+  await page.waitForTimeout(300);
+  const left = await editing();
+  const titleKept = (await objects()) === objectsBeforeText + 1;
   await page.screenshot({ path: `${OUT}/10-text.png` });
   check(
-    focused && titled,
-    "the Text tool's tap places a title and focuses it; typing replaces its text",
+    placed.field &&
+      typing.field &&
+      typing.caret &&
+      titled &&
+      !left.field &&
+      !left.caret &&
+      titleKept,
+    `the Text tool's tap places a title and focuses its field; typing replaces its text; a tap on empty canvas ends editing and keeps it (placed ${JSON.stringify(placed)}, typing ${JSON.stringify(typing)}, after ${JSON.stringify(left)}, kept ${titleKept})`,
   );
 
   // 11. A radial gradient renders in WebKit (it is written under `gradientTransform` unless it is a
@@ -712,6 +739,76 @@ try {
     `File ▸ Export PNG → the ready dialog → the share sheet gets Poster.png (${png?.size ?? 0} bytes)`,
   );
 
+  // 17b. [sim delay] Cancel during a render discards it: Cancel tapped while the export renders,
+  //      then Document settings opened and typed in. When the render finishes it must neither
+  //      close the settings dialog (it once cleared whatever dialog was open) nor be delivered.
+  //      A render here takes a few ms, faster than any tap, so the image decode is held for 1.5 s
+  //      (the taps stay real); on an iPad a large export takes that long by itself.
+  await page.evaluate(() => {
+    const decode = HTMLImageElement.prototype.decode;
+    window.__decode = decode;
+    HTMLImageElement.prototype.decode = function () {
+      return new Promise((r) => setTimeout(r, 1500)).then(() => decode.call(this));
+    };
+  });
+  const sharedBefore = (await shared()).length;
+  await menu("File", /^Export PNG/);
+  const exportDlg = page.getByRole("dialog", { name: "Export PNG" });
+  await exportDlg.getByRole("button", { name: "Export", exact: true }).tap();
+  const rendering = await exportDlg.getByRole("button", { name: "Exporting…" }).count();
+  await exportDlg.getByRole("button", { name: "Cancel", exact: true }).tap();
+  await page.getByTitle(/rename in Document settings$/).tap();
+  await page.getByTitle(/^Document name/).fill("Typed");
+  await page.waitForTimeout(2500);
+  const typedKept =
+    (await page.getByTitle(/^Document name/).count()) === 1 &&
+    (await page.getByTitle(/^Document name/).inputValue()) === "Typed";
+  const notDelivered = (await ready.count()) === 0 && (await shared()).length === sharedBefore;
+  await page.screenshot({ path: `${OUT}/17b-export-cancel.png` });
+  await page.evaluate(() => {
+    HTMLImageElement.prototype.decode = window.__decode;
+  });
+  if (await ready.count())
+    await page.getByRole("button", { name: "Cancel", exact: true }).first().tap();
+  await page
+    .getByRole("dialog", { name: "Document settings" })
+    .getByRole("button", { name: "Cancel", exact: true })
+    .tap()
+    .catch(() => {});
+  check(
+    rendering === 1 && typedKept && notDelivered,
+    `[sim delay] Cancel during an Export PNG render discards it: Document settings opened meanwhile keeps its typing (${typedKept}), nothing is delivered (${notDelivered})`,
+  );
+
+  // 17c. A dialog's controls stay put while it is used (invariant 23): the dialogs are centred, so
+  //      anything inserted or removed moves them. Export's refusal line appears as Scale is typed;
+  //      Document settings' anchor grid is not used by Scale drawing.
+  const yOf = async (loc) => (await loc.boundingBox())?.y ?? NaN;
+  await menu("File", /^Export PNG/);
+  const exportBtn = page
+    .getByRole("dialog", { name: "Export PNG" })
+    .getByRole("button", { name: "Export", exact: true });
+  const scaleField = page.getByRole("dialog", { name: "Export PNG" }).getByRole("spinbutton");
+  const ex0 = await yOf(exportBtn);
+  await scaleField.fill("100");
+  const refused = await exportBtn.isDisabled();
+  const ex1 = await yOf(exportBtn);
+  await scaleField.fill("1");
+  await page.getByRole("button", { name: "Cancel", exact: true }).tap();
+  await page.getByTitle(/rename in Document settings$/).tap();
+  const scaleMode = page
+    .getByRole("dialog", { name: "Document settings" })
+    .getByRole("button", { name: "Scale drawing" });
+  const sm0 = await yOf(scaleMode);
+  await scaleMode.tap();
+  const sm1 = await yOf(scaleMode);
+  await page.screenshot({ path: `${OUT}/17c-dialog-layout.png` });
+  await page.getByRole("button", { name: "Cancel", exact: true }).tap();
+  check(
+    refused && Math.abs(ex1 - ex0) < 0.5 && Math.abs(sm1 - sm0) < 0.5,
+    `dialogs keep their layout: Export's button with a refusal shown (y ${ex0} → ${ex1}), Document settings' mode buttons on Scale drawing (y ${sm0} → ${sm1})`,
+  );
+
   // 18. File ▸ Import SVG… opens the file picker; the file's drawing joins the current layer.
   const objectsBeforeImport = await objects();
   const chooser = page.waitForEvent("filechooser");
@@ -801,6 +898,58 @@ try {
   check(
     rowsPicked === 2 && pile === 1 && grouped === objectsBeforeGroup - 1,
     `with Shift latched, a tap on a second layer row adds it (${rowsPicked} selected), dragging them shows a pile behind the ghost (${pile} edge) and Group groups them (${objectsBeforeGroup} → ${grouped} objects)`,
+  );
+
+  // 19c. [sim] A row drag whose grip is destroyed ends: mid-drag of an object row, a second finger
+  //      taps the layer's chevron and collapses it, unmounting the grip that holds the pointer —
+  //      which then gets no up, cancel or lost capture. The drag must end (no ghost, no drag
+  //      cursor) and the next drag must lift (it was refused while the first one was stranded).
+  const dragState = () =>
+    page.evaluate(() => ({
+      ghost: !!document.querySelector("[data-drag-ghost]"),
+      cursor: document.documentElement.classList.contains("layer-dragging"),
+    }));
+  const objectGrip = () =>
+    page
+      .locator(
+        'section[aria-label=Layers] [data-row-id]:not([data-row-kind="layer"]) button[aria-label^="Drag"]',
+      )
+      .first()
+      .boundingBox();
+  const og = await objectGrip();
+  const ogc = { x: og.x + og.width / 2, y: og.y + og.height / 2 };
+  const strandDrag = dragSteps("touch", 82, ogc, { x: ogc.x, y: ogc.y + 20 });
+  strandDrag.pop(); // never lifted: the grip is gone before it could be
+  await gesture(strandDrag);
+  const strandLifted = await dragState();
+  const chevron = page
+    .locator("section[aria-label=Layers]")
+    .getByRole("button", { name: /^Collapse “Layer/ });
+  await chevron.first().tap();
+  await page.waitForTimeout(200);
+  const stranded = await dragState();
+  await page.screenshot({ path: `${OUT}/19c-drag-collapsed.png` });
+  await page
+    .locator("section[aria-label=Layers]")
+    .getByRole("button", { name: /^Expand “Layer/ })
+    .first()
+    .tap();
+  await page.waitForTimeout(200);
+  const og2 = await objectGrip();
+  const og2c = { x: og2.x + og2.width / 2, y: og2.y + og2.height / 2 };
+  const nextDrag = dragSteps("touch", 83, og2c, { x: og2c.x, y: og2c.y + 20 });
+  const nextEnd = nextDrag.pop();
+  await gesture(nextDrag);
+  const nextLifted = await dragState();
+  await gesture([{ ...nextEnd, type: "cancel" }]);
+  await page.waitForTimeout(100);
+  check(
+    strandLifted.ghost &&
+      !stranded.ghost &&
+      !stranded.cursor &&
+      nextLifted.ghost &&
+      !(await dragState()).ghost,
+    `[sim] a row drag ends when a collapse removes its grip (after the collapse ${JSON.stringify(stranded)}), and the next drag lifts (${nextLifted.ghost})`,
   );
 
   // 20. Autosave: a reload brings back the document and its name.

@@ -252,9 +252,13 @@
 
   // The rows were measured at the lift: a document change under the drag (⌘Z, ⌫ on the dragged
   // row, which also destroys the grip holding the capture) leaves them wrong, or the drag stuck.
-  // Drop it (review L8, 2026-10-17).
+  // Drop it (review L8, 2026-10-17). A row collapsed or expanded under the drag (a second finger on
+  // a chevron) does the same: the rows move, and a collapse unmounts the grip holding the pointer,
+  // which then never hears its up, cancel or lost capture — the drag stranded, every later one
+  // refused.
   $effect(() => {
     void app.doc;
+    void Object.values(app.collapsedRows);
     if (untrack(() => dragging) !== null) finishDrag();
   });
 

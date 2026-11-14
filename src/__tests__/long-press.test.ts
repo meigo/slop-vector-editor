@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createLongPress, LONG_PRESS_MS, LONG_PRESS_SLOP } from "../input/long-press";
+import { MIN_DRAG_PX } from "../tools/tool";
 
 describe("long press (touch and Pencil context menu)", () => {
   beforeEach(() => vi.useFakeTimers());
@@ -45,6 +46,22 @@ describe("long press (touch and Pencil context menu)", () => {
     lp.end(4);
     vi.advanceTimersByTime(LONG_PRESS_MS);
     expect(fired).toEqual([{ x: 0, y: 0 }]);
+  });
+
+  /** Review 2026-11: a tool press becomes a drag at `MIN_DRAG_PX`, well inside the slop, and a
+   *  slow 3-10 px drag held for the hold time was rolled back into a menu. Given the tool's drag
+   *  threshold, the press stops counting as still the moment the tool would start dragging. */
+  it("with a drag threshold, a move that would start the tool's drag cancels it", () => {
+    const { lp, fired } = setup();
+    lp.start(1, { x: 0, y: 0 }, MIN_DRAG_PX);
+    lp.move(1, { x: MIN_DRAG_PX * 0.6, y: MIN_DRAG_PX * 0.6 }); // under 2 px: still
+    vi.advanceTimersByTime(LONG_PRESS_MS);
+    expect(fired).toHaveLength(1);
+    lp.start(2, { x: 0, y: 0 }, MIN_DRAG_PX);
+    lp.move(2, { x: MIN_DRAG_PX * 0.8, y: MIN_DRAG_PX * 0.8 }); // past 2 px on the diagonal
+    lp.move(2, { x: 0, y: 0 }); // coming back does not re-arm it
+    vi.advanceTimersByTime(LONG_PRESS_MS);
+    expect(fired).toHaveLength(1);
   });
 
   it("a new press replaces a pending one", () => {

@@ -28,7 +28,10 @@ export type SimplifyOutcome =
  *  broken; 1e-2 is more aggressive than a destructive command should be by default (81 → 33 nodes,
  *  0.97% of the diagonal). 5e-3 takes 81 → 56 nodes, at a measured maximum deviation of 0.49% of
  *  the diagonal — so the resulting bound on a path's actual worst-case drift is `diag × 5e-3`,
- *  i.e. 0.5% of its diagonal, even though that number is never passed to paper directly. */
+ *  i.e. 0.5% of its diagonal, even though that number is never passed to paper directly.
+ *  (Those counts predate 2026-11-14, when `simplifyOf` began fitting the drawn curve, sampled
+ *  densely, instead of only the anchors — handles were ignored and curves reshaped. The same
+ *  path now goes 81 → 22 nodes, still inside the bound: 0.80 against 0.83 measured.) */
 export const TOL_FRACTION = 5e-3;
 
 const countNodes = (p: PathShape): number => p.subpaths.reduce((n, sp) => n + sp.nodes.length, 0);

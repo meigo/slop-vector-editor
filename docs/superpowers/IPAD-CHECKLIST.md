@@ -181,3 +181,27 @@ polish.
 - [ ] **P3** A long Brush stroke (full screen, fast) keeps up with the Pencil.
 - [ ] **P3** Warp and resize on a large selection; many node knobs in the Node tool.
 - [ ] **P2** Document settings (M23): the mode buttons, the Keep ratio link and the anchor grid by finger; the numeric keyboard for W/H; Scale drawing on a document with a title and a gradient.
+
+## Full-review fixes (2026-11-14)
+
+- [ ] **P1** Long press with Select/Node still opens the menu reliably with a resting finger and
+      with the Pencil — it now cancels once the press moves 2 px (the tools' drag threshold), not
+      10 px. If it is hard to open, raise the tools' touch drag threshold rather than the
+      long-press allowance.
+- [ ] **P1** Node tool: with nodes selected, a pinch or two-finger undo whose first finger lands on
+      empty canvas or another object leaves the node selection as it was. Warp tool: the same
+      pinch away from the cage neither applies the warp nor changes the selection.
+- [ ] **P2** Warp: a tap on a cage handle or corner (no drag) changes nothing; a handle drag keeps
+      the grab offset (no jump to the finger).
+- [ ] **P2** Type a title's Size, then tap another object: the value sticks, and the press still
+      drags. A shape drag right after typing in the title field undoes as two steps.
+- [ ] **P2** In a canvas text session, Delete or Flip from a menu: undo brings the typed text back
+      separately from the edit.
+- [ ] **P2** The Properties title field does not jump or lose the caret while a slow face loads.
+- [ ] **P2** Drag a number field with a finger or Pencil, then quickly tap another control — the
+      tap registers.
+- [ ] **P2** Layers: dragging a row with one finger while a second taps a parent's chevron ends the
+      drag cleanly.
+- [ ] **P2** Export PNG: Cancel during a slow export delivers nothing and closes nothing else.
+- [ ] **P2** Autosave in Safari after the app has been in the background a while: one edit, send
+      the app to the background, reload — the edit is there.

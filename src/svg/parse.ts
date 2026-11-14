@@ -25,18 +25,19 @@ import { polygonSubpath, rectPath } from "../geom/shapes";
 import type { PolygonGeometry } from "../geom/shapes";
 import type { Vec } from "../geom/vec";
 import { MAX_TEXT_LENGTH, parseOverrides, parseTextOpts } from "../text/attrs";
-import { parseColor } from "./colors";
+import { isUnsupportedColour, parseColor } from "./colors";
 import { fmt } from "./fmt";
 import { collectServers, foldLinear, foldRadial, resolveServer } from "./gradient-import";
 import { applyNodeTypes, parsePathData } from "./pathdata";
 import { parseTransform } from "./transform";
+import { isNativeFormat } from "./native";
 import { parseXml, type XmlElement } from "./xml";
 
 export class SvgError extends Error {}
 
 /** `dropped` lists unsupported content, in the order first seen. `native` is true only when the
- *  root `<svg>` carries `data-sv-version` (our own export format) — callers use it to decide
- *  whether re-saving in place is safe. */
+ *  file is our own export format, at our version, with nothing our export doesn't write
+ *  (`isNativeFormat`) — callers use it to decide whether re-saving in place is safe. */
 export type ParseResult = { doc: Doc; dropped: string[]; native: boolean };
 
 /** Spec M15 §4: a `url(#…)` paint travels through inheritance unresolved, because SVG resolves
@@ -218,6 +219,29 @@ function numbers(v: string | undefined): number[] {
   return out;
 }
 
+/** CSS px per unit (CSS Values §6.2: 96 px to the inch). */
+const PX_PER: Record<string, number> = {
+  px: 1,
+  in: 96,
+  cm: 96 / 2.54,
+  mm: 96 / 25.4,
+  q: 96 / 101.6,
+  pt: 96 / 72,
+  pc: 16,
+};
+
+/** The root's width or height with no viewBox: user units are then CSS px, so a browser lays a
+ *  physical unit out at 96 px to the inch and the artboard must be that size too, or it crops the
+ *  drawing. Rounded as a save writes it. Anything else is read as before. */
+function rootLength(v: string | undefined): number {
+  const m = /^\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)\s*(px|in|cm|mm|q|pt|pc)\s*$/i.exec(
+    v ?? "",
+  );
+  if (!m) return num(v, NaN);
+  const n = Number(fmt(Number(m[1]) * PX_PER[m[2].toLowerCase()]));
+  return Number.isFinite(n) && Math.abs(n) <= MAX_COORD ? n : NaN;
+}
+
 export function parseSvg(src: string): ParseResult {
   const root = parseXml(src);
   if (root.name !== "svg" && root.name !== "svg:svg") throw new SvgError("Not an SVG file");
@@ -265,8 +289,11 @@ export function parseSvg(src: string): ParseResult {
         .trim()
         .replace(/\s*!important\s*$/i, "")
         .trim();
-      if ((key === "fill" || key === "stroke" || key === "color") && parseColor(value) === null)
+      if ((key === "fill" || key === "stroke" || key === "color") && parseColor(value) === null) {
+        // A browser would draw this declaration over the attribute; we can't.
+        if (isUnsupportedColour(value)) drop("unsupported colours");
         continue;
+      }
       out[key as (typeof PROPS)[number]] = value;
     }
     const plain = (v: string, ok: readonly string[]) =>
@@ -294,7 +321,10 @@ export function parseSvg(src: string): ParseResult {
   function paint(value: string | undefined, current: InheritedPaint): InheritedPaint {
     if (value === undefined) return current;
     const c = parseColor(value);
-    if (c === null) return current;
+    if (c === null) {
+      if (isUnsupportedColour(value)) drop("unsupported colours");
+      return current;
+    }
     if (c.kind === "none") return null;
     if (c.kind === "url") {
       const fb = c.fallback;
@@ -314,6 +344,9 @@ export function parseSvg(src: string): ParseResult {
     const cap = p["stroke-linecap"];
     const join = p["stroke-linejoin"];
     const own = p.color !== undefined ? parseColor(p.color) : null;
+    if (p.color !== undefined && own === null && isUnsupportedColour(p.color)) {
+      drop("unsupported colours");
+    }
     const color = own?.kind === "color" ? p.color! : parent.color;
     // `currentColor` is this element's `color`, resolved here where the inherited value is known.
     const current = (v: string | undefined) =>
@@ -385,9 +418,11 @@ export function parseSvg(src: string): ParseResult {
    *  hidden group marks itself and its children stay ordinary — which is what makes the group
    *  round-trip as one `display="none"` rather than one per descendant. */
   const keyword = (v: string | undefined) => (v ?? "").trim().toLowerCase();
+  /** `collapse` hides an SVG element exactly as `hidden` does. */
+  const invisible = (v: string | undefined) => ["hidden", "collapse"].includes(keyword(v));
 
   function flagsOf(el: XmlElement, p: ReturnType<typeof props>) {
-    const hidden = keyword(p.display) === "none" || keyword(p.visibility) === "hidden";
+    const hidden = keyword(p.display) === "none" || invisible(p.visibility);
     const locked =
       el.attrs["data-sv-locked"] !== undefined || el.attrs["sodipodi:insensitive"] === "true";
     return { hidden, locked };
@@ -414,6 +449,7 @@ export function parseSvg(src: string): ParseResult {
       drop(res.label);
       return null;
     }
+    if (res.g.stops.some((s) => s.unsupported)) drop("unsupported colours");
     // The geometric box in the shape's own space: `nodeBounds` applies the node's own transform,
     // so hand it the shape with an identity one.
     const box = nodeBounds({ ...shape, transform: IDENTITY }, IDENTITY);
@@ -450,11 +486,7 @@ export function parseSvg(src: string): ParseResult {
     // `visibility` can be overridden by a descendant; `display: none` cannot. Reporting the latter
     // tells the user content was dropped when the picture was already right. A `style` value counts
     // the same as the attribute — that is the case the report exists for.
-    if (
-      keyword(p.display) !== "none" &&
-      keyword(p.visibility) === "hidden" &&
-      hasVisibleDescendant(el)
-    ) {
+    if (keyword(p.display) !== "none" && invisible(p.visibility) && hasVisibleDescendant(el)) {
       drop("nested visibility override");
     }
     if (!hidden && !locked) return resolved;
@@ -597,8 +629,12 @@ export function parseSvg(src: string): ParseResult {
       }
       case "path": {
         // An intact polygon of ours comes back live; anything else stays a path (spec M2c §7.2).
+        // An attribute that doesn't validate is reported: Save would write it away. A valid one
+        // whose outline no longer matches is stale — the `d` was reshaped elsewhere — and quietly
+        // left behind, since the drawing it would restore is no longer the file's.
         const poly =
           a["data-sv-polygon"] !== undefined ? parsePolygonAttr(a["data-sv-polygon"]) : null;
+        if (a["data-sv-polygon"] !== undefined && !poly) drop("unreadable polygon data");
         if (poly && outlineMatches(a.d ?? "", poly)) {
           return {
             kind: "polygon",
@@ -609,19 +645,21 @@ export function parseSvg(src: string): ParseResult {
             ...poly,
           };
         }
-        let subpaths = parsePathData(a.d ?? "");
+        let subpaths = parsePathData(a.d ?? "", () => drop("invalid coordinates"));
         if (a["data-sv-nodes"] !== undefined)
           subpaths = applyNodeTypes(subpaths, a["data-sv-nodes"]);
         const node = pathNode(subpaths, newId(), label, transform, style(i2, opacity));
         // Spec M10 §7: the file's `d` is authoritative — unlike a polygon, a title is NOT
         // regenerated to validate it, because regenerating needs a font that may be missing.
-        // A malformed attribute leaves an ordinary path; the artwork is never lost.
+        // A malformed attribute leaves an ordinary path; the artwork is never lost, but the text
+        // is, on the next save, so it is reported.
         if (node && a["data-sv-text"] !== undefined) {
           const opts = parseTextOpts(a["data-sv-text-opts"] ?? "");
           const text = a["data-sv-text"];
-          // Past the cap it stays ordinary artwork: nothing is lost, only re-typeability, and a
-          // 200 KB string would outline hundreds of thousands of glyphs on the next keystroke.
-          if (opts && [...text].length <= MAX_TEXT_LENGTH) {
+          // Past the cap it stays ordinary artwork: only re-typeability is lost, and a 200 KB
+          // string would outline hundreds of thousands of glyphs on the next keystroke.
+          if (!opts || [...text].length > MAX_TEXT_LENGTH) drop("unreadable title data");
+          else {
             (node as PathShape).text = {
               ...opts,
               text,
@@ -658,8 +696,8 @@ export function parseSvg(src: string): ParseResult {
   } else {
     const wAttr = root.attrs.width;
     const hAttr = root.attrs.height;
-    const wNum = num(wAttr, NaN);
-    const hNum = num(hAttr, NaN);
+    const wNum = rootLength(wAttr);
+    const hNum = rootLength(hAttr);
     const whOk = isValidArtboardSize(wNum) && isValidArtboardSize(hNum);
     if (!whOk && (wAttr !== undefined || hAttr !== undefined)) drop("invalid artboard size");
     w = whOk ? wNum : 300;
@@ -672,6 +710,12 @@ export function parseSvg(src: string): ParseResult {
   const rootProps = props(root);
   // `opacity` doesn't inherit, so the root's own is read for nothing (review L19, 2026-10-17).
   if (opacityValue(rootProps.opacity, 1) < 1) drop("document opacity");
+  // A hidden root draws nothing, and a root transform (SVG 2) moves the whole viewport; neither
+  // has a place in the model, so both are reported rather than applied or ignored.
+  if (keyword(rootProps.display) === "none" || invisible(rootProps.visibility)) {
+    drop("document visibility");
+  }
+  if (!isIdentity(parseTransform(root.attrs.transform ?? ""))) drop("document transform");
   const rootInh = inherit(ROOT_INHERITED, rootProps);
   const layers: Layer[] = [];
   let background: Paint | null = null;
@@ -695,11 +739,7 @@ export function parseSvg(src: string): ParseResult {
     if (kids.length > 0 && (!isIdentity(t) || opacity !== 1)) {
       kids = [{ kind: "group", id: newId(), transform: t, opacity, children: kids }];
     }
-    if (
-      keyword(p.display) !== "none" &&
-      keyword(p.visibility) === "hidden" &&
-      hasVisibleDescendant(el)
-    ) {
+    if (keyword(p.display) !== "none" && invisible(p.visibility) && hasVisibleDescendant(el)) {
       drop("nested visibility override");
     }
     return {
@@ -709,7 +749,7 @@ export function parseSvg(src: string): ParseResult {
         el.attrs["inkscape:label"] ??
         el.attrs.id ??
         `Layer ${index + 1}`,
-      visible: keyword(p.display) !== "none" && keyword(p.visibility) !== "hidden",
+      visible: keyword(p.display) !== "none" && !invisible(p.visibility),
       locked:
         el.attrs["data-sv-locked"] !== undefined || el.attrs["sodipodi:insensitive"] === "true",
       children: kids.map(place),
@@ -758,9 +798,15 @@ export function parseSvg(src: string): ParseResult {
     layers.push({ id: newId(), name: "Layer 1", visible: true, locked: false, children: [] });
   }
 
+  // A stylesheet applies wherever it sits, including inside `<defs>` and the other elements the
+  // walk above skips without looking in.
+  const hasStyle = (el: XmlElement): boolean =>
+    el.name === "style" || el.name === "svg:style" || el.children.some(hasStyle);
+  if (hasStyle(root)) drop("CSS stylesheets");
+
   return {
     doc: { version: DOC_VERSION, artboard: { w, h, background }, layers, nextId: next },
     dropped,
-    native: root.attrs["data-sv-version"] !== undefined,
+    native: isNativeFormat(root),
   };
 }

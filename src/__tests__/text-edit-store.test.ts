@@ -6,9 +6,15 @@ import {
   app,
   beginDocGesture,
   beginTextEdit,
+  commitBrushStroke,
+  commitDoc,
+  deleteSelection,
   endTextEdit,
+  endToolGesture,
   finishCharDrag,
+  flipSelection,
   placeTitle,
+  registerGestureCancel,
   registerTextBlur,
   registerTextFocus,
   replaceDocument,
@@ -105,6 +111,17 @@ describe("setTitleText keeps overrides on their characters", () => {
     ]);
     await setTitleText("a".repeat(MAX_TEXT_LENGTH));
     expect([...(node().text?.text ?? "")].length).toBe(MAX_TEXT_LENGTH);
+  });
+
+  it("a refused edit leaves the picked character where it was", async () => {
+    setSelection(["t"]);
+    app.charSel = 2;
+    // Too long to keep: refused, so the "l" it picked has not moved.
+    const front = "a".repeat(MAX_TEXT_LENGTH - 6);
+    await typeTitleText(front + "Tallinn", front.length);
+    await typeTitleText(front + "Tallinn", front.length);
+    expect(node().text?.text).toBe("Tallinn");
+    expect(app.charSel).toBe(2);
   });
 
   it("replacing the overridden character drops it and clears the selection", async () => {
@@ -354,22 +371,27 @@ describe("the text edit session — fix round 1", () => {
     expect(sizeOf("t2")).toBe(50);
   });
 
-  it("a dropped queued patch says so, unless it was a live keystroke", async () => {
+  it("a committing patch follows its title; a live keystroke is dropped, quietly", async () => {
     setSelection(["t"]);
     void setTitleText("A1");
     void setTitleText("A12");
     setSelection(["t2"]);
     await titleInFlight();
-    const said = () => app.notices.filter((n) => /selection changed/.test(n.text)).length;
-    // One for the outline in flight, one for the queued patch.
-    expect(said()).toBe(2);
-    app.notices = [];
+    const said = () => app.notices.filter((n) => /changed while/.test(n.text)).length;
+    // Review 2026-11-14: the outline in flight and the queued patch both land on the title they
+    // were made for, not the one selected since — and nothing is said.
+    expect(textOf("t")).toBe("A12");
+    expect(textOf("t2")).toBe("Tartu");
+    expect(said()).toBe(0);
+    replaceDocument(twoTitles(), "Untitled.svg", null, true);
     beginTextEdit("t", "all");
     typeTextEdit("B1");
     typeTextEdit("B12");
     setSelection(["t2"]);
     await titleInFlight();
-    // Neither the keystroke in flight nor the queued one says anything (final review, minor 1).
+    // Neither the keystroke in flight nor the queued one lands or says anything (final review,
+    // minor 1): the session's leave closed its bracket, and the burst's commit carries the text.
+    expect(textOf("t")).toBe("Tallinn");
     expect(said()).toBe(0);
   });
 
@@ -566,11 +588,14 @@ describe("review batch 3 (2026-09-30)", () => {
     void setTitleOpts({ size: 80 });
     await placing;
     await titleInFlight();
-    // The placement selected the new title, so the queued edit for "t" was dropped — out loud.
-    expect(app.notices.some((n) => /selection changed/.test(n.text))).toBe(true);
+    // The placement selected the new title; the queued edit still lands on "t", the title it was
+    // made for (review 2026-11-14), as the placement settles — not on the placed title.
+    expect(node().text?.size).toBe(80);
+    const placed = app.doc.layers[0].children.at(-1) as PathShape;
+    expect(placed.text?.size).not.toBe(80);
     setSelection(["t"]);
     await setTitleText("Q");
-    expect(node().text?.size).toBe(50);
+    expect(node().text?.size).toBe(80);
     setTool("select");
   });
 
@@ -582,5 +607,140 @@ describe("review batch 3 (2026-09-30)", () => {
     expect(app.charSel).toBe(3);
     await titleInFlight();
     expect(app.charSel).toBe(3);
+  });
+});
+
+/** Review 2026-11-14: a document edit made while a text session is open (a menu's Delete, a flip,
+ *  a lock) committed inside the session's typing bracket, so undo went straight back to the text
+ *  before the session and the typing was in no history state. */
+describe("a document edit during a text session", () => {
+  beforeEach(() => replaceDocument(twoTitles(), "Untitled.svg", null, true));
+
+  it("is its own undo step after the typing, even when it removes the title", async () => {
+    beginTextEdit("t", "all");
+    typeTextEdit("XTallinn");
+    await titleInFlight();
+    deleteSelection();
+    await Promise.resolve();
+    expect(textOf("t")).toBeUndefined();
+    expect(app.textEdit).toBeNull();
+    undo();
+    expect(textOf("t")).toBe("XTallinn");
+    undo();
+    expect(textOf("t")).toBe("Tallinn");
+  });
+
+  it("leaves the session open when the title stays, and the typing after it is a step too", async () => {
+    beginTextEdit("t", "all");
+    typeTextEdit("XTallinn");
+    await titleInFlight();
+    flipSelection("h");
+    await Promise.resolve();
+    expect(app.textEdit?.id).toBe("t");
+    typeTextEdit("XYTallinn");
+    await endTextEdit();
+    expect(app.session.history.past).toHaveLength(3);
+    undo();
+    expect(textOf("t")).toBe("XTallinn");
+    undo();
+    expect(textOf("t")).toBe("XTallinn");
+    undo();
+    expect(textOf("t")).toBe("Tallinn");
+  });
+
+  it("a brush stroke landing mid-session is its own undo step", async () => {
+    const top = Array.from({ length: 50 }, (_, i) => ({ x: 10 + i, y: 340 }));
+    const band = [...top, ...top.map((p) => ({ x: p.x, y: 350 })).reverse()];
+    const landing = commitBrushStroke(band);
+    beginTextEdit("t", "all");
+    typeTextEdit("XTallinn");
+    await titleInFlight();
+    await landing;
+    expect(app.doc.layers[0].children).toHaveLength(3);
+    undo();
+    expect(app.doc.layers[0].children).toHaveLength(2);
+    expect(textOf("t")).toBe("XTallinn");
+  });
+
+  it("an edit to another title landing mid-session is not part of the session either", async () => {
+    setSelection(["t2"]);
+    const landing = setTitleOpts({ size: 80 });
+    beginTextEdit("t", "all");
+    typeTextEdit("XTallinn");
+    await landing;
+    await titleInFlight();
+    await endTextEdit();
+    expect(sizeOf("t2")).toBe(80);
+    undo();
+    expect(textOf("t")).toBe("Tallinn");
+    expect(sizeOf("t2")).toBe(80);
+  });
+});
+
+/** Review 2026-11-14: a value typed into a title's number field commits on the blur that the next
+ *  canvas press causes — and that press's tool `down` runs before the font load resolves. */
+describe("a committed title edit lands on the title it was made for", () => {
+  beforeEach(async () => {
+    replaceDocument(twoTitles(), "Untitled.svg", null, true);
+    await loadFace({ font: "anton" });
+  });
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+  const transformOf = (id: string) =>
+    app.doc.layers[0].children.find((n) => n.id === id)?.transform;
+  /** A move of "t", as a drag commits it: from the base it captured at the press. */
+  const moved = (d: Doc): Doc => ({
+    ...d,
+    layers: [
+      {
+        ...d.layers[0],
+        children: d.layers[0].children.map((n) =>
+          n.id === "t" ? { ...n, transform: [1, 0, 0, 1, 30, 0] } : n,
+        ),
+      },
+    ],
+  });
+
+  it("even when the press that blurred the field selects another object", async () => {
+    setSelection(["t"]);
+    const committing = setTitleOpts({ size: 80 });
+    setSelection(["t2"]); // the press's tool down, in the same task as the blur
+    await committing;
+    expect(sizeOf("t")).toBe(80);
+    expect(sizeOf("t2")).toBe(50);
+    expect(app.notices).toEqual([]);
+  });
+
+  it("waits for a drag that press started instead of cancelling it, then lands as its own step", async () => {
+    setSelection(["t"]);
+    const committing = setTitleOpts({ size: 80 });
+    // The press starts a drag of the same title: Canvas registers its cancel after `down`.
+    const cancel = vi.fn();
+    const base = app.doc;
+    beginDocGesture();
+    registerGestureCancel(cancel, "select");
+    await tick();
+    expect(cancel).not.toHaveBeenCalled();
+    // The move commits from the drag's own base (invariant 15): a size written under the drag
+    // would be lost on this commit.
+    commitDoc(moved(base));
+    endToolGesture();
+    registerGestureCancel(null);
+    await committing;
+    expect(cancel).not.toHaveBeenCalled();
+    expect(sizeOf("t")).toBe(80);
+    expect(transformOf("t")).toEqual([1, 0, 0, 1, 30, 0]);
+    expect(app.session.history.past).toHaveLength(2);
+    undo();
+    expect(sizeOf("t")).toBe(50);
+    expect(transformOf("t")).toEqual([1, 0, 0, 1, 30, 0]);
+  });
+
+  it("still cancels a drag that was already running when the edit was made", async () => {
+    setSelection(["t"]);
+    const cancel = vi.fn();
+    registerGestureCancel(cancel, "select");
+    await setTitleOpts({ size: 80 });
+    expect(cancel).toHaveBeenCalled();
+    expect(sizeOf("t")).toBe(80);
   });
 });

@@ -3,9 +3,12 @@ import { createDoc, type Doc, type PathShape } from "../doc/document";
 import type { Vec } from "../geom/vec";
 import {
   app,
+  beginToolGesture,
   beginUiGesture,
   commitBrushStroke,
   commitDoc,
+  endDocGesture,
+  endToolGesture,
   endUiGesture,
   finishCharDrag,
   redo,
@@ -65,6 +68,37 @@ describe("L2: a panel drag inside the typing bracket", () => {
     commitDoc(withWidth(103));
     endTitleTyping();
     expect(past()).toBe(1);
+  });
+});
+
+describe("review 2026-11-14: a tool drag begun as the panel's typing ends", () => {
+  /** The press blurs the title field and runs the tool's `down` in the same task; the field's
+   *  blur closes its typing bracket only after awaiting its commit. */
+  it("gets its own undo step, and the typing's late close does not end it", () => {
+    startTitleTyping();
+    commitDoc(withWidth(101)); // a keystroke
+    beginToolGesture(); // a shape tool's down
+    commitDoc(withWidth(102));
+    endTitleTyping(); // the field's blur, after its commit
+    commitDoc(withWidth(103));
+    endToolGesture();
+    expect(past()).toBe(2);
+    undo();
+    expect(app.doc.artboard.w).toBe(101);
+    undo();
+    expect(app.doc.artboard.w).toBe(100);
+  });
+
+  it("closes only the bracket typing opened", () => {
+    startTitleTyping();
+    commitDoc(withWidth(101));
+    endDocGesture(); // closed under the flag (a settled edit)
+    beginUiGesture(); // someone else's bracket
+    commitDoc(withWidth(102));
+    endTitleTyping();
+    commitDoc(withWidth(103));
+    endUiGesture();
+    expect(past()).toBe(2);
   });
 });
 

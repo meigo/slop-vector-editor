@@ -50,3 +50,11 @@ export function scrubbedValue({
   const rounded = Number(snapped.toFixed(stepDecimals(step)));
   return Math.max(min, Math.min(max, rounded));
 }
+
+/** Whether the browser follows a drag's release with a `click` that `NumberField` must swallow.
+ *  Only a mouse released with `pointerup` does: after a moved touch or Pencil, or a cancelled
+ *  stream (`endType` null when the field unmounts mid-drag), no click comes, and a swallow armed
+ *  anyway ate the next tap on another control. */
+export function clickFollowsDrag(pointerType: string, endType: string | null): boolean {
+  return pointerType === "mouse" && endType === "pointerup";
+}

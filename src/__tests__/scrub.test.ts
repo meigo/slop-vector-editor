@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { FINE_FACTOR, SCRUB_THRESHOLD_PX, scrubbedValue, stepDecimals } from "../lib/scrub";
+import {
+  clickFollowsDrag,
+  FINE_FACTOR,
+  SCRUB_THRESHOLD_PX,
+  scrubbedValue,
+  stepDecimals,
+} from "../lib/scrub";
 
 const base = { startValue: 10, step: 1, pxPerStep: 4, fine: false, min: 0, max: 100 };
 
@@ -51,5 +57,17 @@ describe("scrubbedValue (drag-adjustable number fields)", () => {
     expect(stepDecimals(0.5)).toBe(1);
     expect(stepDecimals(0.05)).toBe(2);
     expect(SCRUB_THRESHOLD_PX).toBe(3);
+  });
+});
+
+describe("clickFollowsDrag", () => {
+  /** Only a mouse released with pointerup makes the browser fire a click after a drag; a swallow
+   *  armed for a touch or Pencil drag, or a cancelled one, ate the next tap on another control. */
+  it("is true only for a mouse drag that ended with pointerup", () => {
+    expect(clickFollowsDrag("mouse", "pointerup")).toBe(true);
+    expect(clickFollowsDrag("mouse", "pointercancel")).toBe(false);
+    expect(clickFollowsDrag("touch", "pointerup")).toBe(false);
+    expect(clickFollowsDrag("pen", "pointerup")).toBe(false);
+    expect(clickFollowsDrag("mouse", null)).toBe(false);
   });
 });

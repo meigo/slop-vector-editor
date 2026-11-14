@@ -81,17 +81,24 @@ let timer: ReturnType<typeof setTimeout> | null = null;
 let reported = false;
 let pending: { get: () => AutosaveRecord; onError: (err: unknown) => void } | null = null;
 
+/** A failed write is retried once — `withDb` has dropped the connection, so the retry reopens it —
+ *  and if that fails too the write stays pending, so the next flush (the page hidden again) or
+ *  edit writes it rather than the edit being lost. */
 function runWrite(get: () => AutosaveRecord, onError: (err: unknown) => void): void {
-  writeAutosave(get()).then(
-    () => {
-      reported = false; // working again: the next outage gets its own notice
-    },
-    (err: unknown) => {
-      if (reported) return; // one notice per outage is enough
-      reported = true;
-      onError(err);
-    },
-  );
+  const rec = get();
+  writeAutosave(rec)
+    .catch(() => writeAutosave(rec))
+    .then(
+      () => {
+        reported = false; // working again: the next outage gets its own notice
+      },
+      (err: unknown) => {
+        pending ??= { get, onError }; // a newer edit's pending write already covers it
+        if (reported) return; // one notice per outage is enough
+        reported = true;
+        onError(err);
+      },
+    );
 }
 
 /** Debounced write. `get` runs when the timer fires, so a burst of edits serializes once. */
@@ -105,11 +112,12 @@ export function scheduleAutosave(get: () => AutosaveRecord, onError: (err: unkno
   }, AUTOSAVE_DEBOUNCE_MS);
 }
 
-/** Writes immediately if a debounced autosave is pending (e.g. the page is about to be hidden),
- *  using the same get/onError pair scheduleAutosave last saw. A no-op otherwise. */
+/** Writes immediately if an autosave is pending — debounced, or left over from a failed write —
+ *  (e.g. the page is about to be hidden), using the same get/onError pair scheduleAutosave last
+ *  saw. A no-op otherwise. */
 export function flushAutosave(): void {
-  if (!timer || !pending) return;
-  clearTimeout(timer);
+  if (!pending) return;
+  if (timer) clearTimeout(timer);
   timer = null;
   const { get, onError } = pending;
   pending = null;

@@ -150,3 +150,28 @@ export function parseColor(value: string): ParsedColor | null {
   }
   return null;
 }
+
+/** CSS system colours (CSS Color 4 §6.2), which a browser resolves and this importer can't. */
+const SYSTEM_COLOURS = new Set(
+  (
+    "accentcolor accentcolortext activetext buttonborder buttonface buttontext canvas canvastext " +
+    "field fieldtext graytext highlight highlighttext linktext mark marktext selecteditem " +
+    "selecteditemtext visitedtext"
+  ).split(" "),
+);
+const COLOUR_FUNCTION =
+  /^(rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix|device-cmyk|light-dark|var|env|attr|calc)\(/;
+
+/** Whether a paint value that `parseColor` can't read is one a browser could still draw — a
+ *  colour function or space we don't support, a custom property, a system colour, `context-fill`,
+ *  or a CSS-wide keyword other than `inherit`/`unset` (which inherit, as we do). A value that is
+ *  simply invalid is ignored by a browser too, so it is not counted. */
+export function isUnsupportedColour(value: string): boolean {
+  const v = value.trim().toLowerCase();
+  if (parseColor(v) !== null) return false;
+  return (
+    COLOUR_FUNCTION.test(v) ||
+    SYSTEM_COLOURS.has(v) ||
+    ["context-fill", "context-stroke", "initial", "revert", "revert-layer"].includes(v)
+  );
+}

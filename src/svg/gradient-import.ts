@@ -9,7 +9,7 @@ import {
 } from "../doc/document";
 import type { Box } from "../geom/box";
 import { applyMat, IDENTITY, invert, multiply, type Mat } from "../geom/mat";
-import { parseColor } from "./colors";
+import { isUnsupportedColour, parseColor } from "./colors";
 import { parseTransformOrNull } from "./transform";
 import type { XmlElement } from "./xml";
 
@@ -21,7 +21,9 @@ import type { XmlElement } from "./xml";
 const MAX_COORD = 1e9;
 
 export type Len = { v: number; pct: boolean };
-export type RawStop = { offset: number; color: string; opacity: number };
+/** `unsupported` marks a stop colour a browser could draw but `parseColor` can't read (it is
+ *  black here), so the importer can report it. Absent otherwise. */
+export type RawStop = { offset: number; color: string; opacity: number; unsupported?: true };
 export type RawLinear = {
   units: "user" | "bbox";
   x1: Len;
@@ -149,7 +151,8 @@ function readStops(el: XmlElement): RawStop[] {
       // `currentColor` is the stop's `color`, inherited from its gradient (review L21).
       const own = stopProp(c, "stop-color") ?? "#000000";
       const current = stopProp(c, "color") ?? stopProp(el, "color") ?? "#000000";
-      const col = parseColor(own.trim().toLowerCase() === "currentcolor" ? current : own);
+      const value = own.trim().toLowerCase() === "currentcolor" ? current : own;
+      const col = parseColor(value);
       const color = col && col.kind === "color" ? col.color : "#000000";
       // `transparent`/`none` parses to `{ kind: "none" }`: SVG/CSS define that as black at zero
       // opacity, not opaque black — any other unparseable value keeps the opaque-black fallback.
@@ -157,7 +160,12 @@ function readStops(el: XmlElement): RawStop[] {
       const sv = (stopProp(c, "stop-opacity") ?? "1").trim();
       const so = sv.endsWith("%") ? Number(sv.slice(0, -1)) / 100 : Number(sv);
       const opacity = (Number.isFinite(so) ? Math.min(1, Math.max(0, so)) : 1) * alpha;
-      return { offset, color, opacity };
+      return {
+        offset,
+        color,
+        opacity,
+        ...(col === null && isUnsupportedColour(value) ? { unsupported: true as const } : {}),
+      };
     });
 }
 
