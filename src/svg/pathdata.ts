@@ -39,6 +39,9 @@ const CMD_RE = /[MmLlHhVvCcSsQqTtAaZz]/;
 const MAX_COORD = 1e9;
 
 class PathDataError extends Error {}
+/** A number a browser would read but the model can't hold: the path is cut there, unlike what a
+ *  browser draws, so the caller reports it. */
+class PathRangeError extends PathDataError {}
 
 function scanner(s: string) {
   let i = 0;
@@ -71,7 +74,7 @@ function scanner(s: string) {
       i = NUM_RE.lastIndex;
       const n = parseFloat(m[0]);
       if (!Number.isFinite(n) || Math.abs(n) > MAX_COORD) {
-        throw new PathDataError(`Non-finite number at ${i}`);
+        throw new PathRangeError(`Non-finite number at ${i}`);
       }
       return n;
     },
@@ -94,7 +97,8 @@ const lerp = (a: Vec, b: Vec, t: number): Vec => ({
   y: a.y + (b.y - a.y) * t,
 });
 
-export function parsePathData(d: string): Subpath[] {
+/** `onOutOfRange` is called when the path is cut short by a non-finite or out-of-range number. */
+export function parsePathData(d: string, onOutOfRange?: () => void): Subpath[] {
   const sc = scanner(d);
   const out: Subpath[] = [];
   let sub: Subpath | null = null;
@@ -214,6 +218,7 @@ export function parsePathData(d: string): Subpath[] {
   } catch (err) {
     // SVG renders a path up to its first error; do the same.
     if (!(err instanceof PathDataError)) throw err;
+    if (err instanceof PathRangeError) onOutOfRange?.();
   }
 
   for (const sp of out) {

@@ -609,7 +609,7 @@ export function parseSvg(src: string): ParseResult {
             ...poly,
           };
         }
-        let subpaths = parsePathData(a.d ?? "");
+        let subpaths = parsePathData(a.d ?? "", () => drop("invalid coordinates"));
         if (a["data-sv-nodes"] !== undefined)
           subpaths = applyNodeTypes(subpaths, a["data-sv-nodes"]);
         const node = pathNode(subpaths, newId(), label, transform, style(i2, opacity));
