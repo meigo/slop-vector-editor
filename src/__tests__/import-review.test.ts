@@ -48,6 +48,48 @@ describe("unreadable title and polygon data", () => {
   });
 });
 
+describe("unsupported colours", () => {
+  const rect = (attrs: string) => svg(`<rect width="5" height="5" ${attrs}/>`);
+  it("reports a colour a browser draws but the importer can't read", () => {
+    for (const attrs of [
+      'fill="oklch(70% 0.1 200)"',
+      'fill="lab(50 20 30)"',
+      'stroke="color(display-p3 1 0 0)"',
+      'fill="color-mix(in srgb, red, blue)"',
+      'fill="var(--x, #f00)"',
+      'fill="Canvas"',
+      'fill="context-fill"',
+      'style="fill: oklch(70% 0.1 200)"',
+      'fill="#f00" style="fill: var(--x)"',
+      'color="lch(50 30 20)" fill="currentColor"',
+    ]) {
+      expect(parseSvg(rect(attrs)).dropped, attrs).toContain("unsupported colours");
+    }
+  });
+
+  it("reports an unsupported gradient stop colour", () => {
+    const body =
+      '<defs><linearGradient id="g"><stop offset="0" stop-color="oklch(70% 0.1 200)"/>' +
+      '<stop offset="1" stop-color="#fff"/></linearGradient></defs>' +
+      '<rect width="5" height="5" fill="url(#g)"/>';
+    expect(parseSvg(svg(body)).dropped).toContain("unsupported colours");
+  });
+
+  it("stays quiet for values that draw as read: inherit, currentColor, none, and invalid ones", () => {
+    for (const attrs of [
+      'fill="inherit"',
+      'fill="currentColor"',
+      'fill="none"',
+      'fill="unset"',
+      'fill="bogus"',
+      'fill="#12"',
+      'style="fill: nonsense"',
+    ]) {
+      expect(parseSvg(rect(attrs)).dropped, attrs).toEqual([]);
+    }
+  });
+});
+
 describe("stylesheets", () => {
   it("reports a <style> inside <defs> or any other skipped element", () => {
     for (const body of [

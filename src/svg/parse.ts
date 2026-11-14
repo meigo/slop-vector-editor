@@ -25,7 +25,7 @@ import { polygonSubpath, rectPath } from "../geom/shapes";
 import type { PolygonGeometry } from "../geom/shapes";
 import type { Vec } from "../geom/vec";
 import { MAX_TEXT_LENGTH, parseOverrides, parseTextOpts } from "../text/attrs";
-import { parseColor } from "./colors";
+import { isUnsupportedColour, parseColor } from "./colors";
 import { fmt } from "./fmt";
 import { collectServers, foldLinear, foldRadial, resolveServer } from "./gradient-import";
 import { applyNodeTypes, parsePathData } from "./pathdata";
@@ -265,8 +265,11 @@ export function parseSvg(src: string): ParseResult {
         .trim()
         .replace(/\s*!important\s*$/i, "")
         .trim();
-      if ((key === "fill" || key === "stroke" || key === "color") && parseColor(value) === null)
+      if ((key === "fill" || key === "stroke" || key === "color") && parseColor(value) === null) {
+        // A browser would draw this declaration over the attribute; we can't.
+        if (isUnsupportedColour(value)) drop("unsupported colours");
         continue;
+      }
       out[key as (typeof PROPS)[number]] = value;
     }
     const plain = (v: string, ok: readonly string[]) =>
@@ -294,7 +297,10 @@ export function parseSvg(src: string): ParseResult {
   function paint(value: string | undefined, current: InheritedPaint): InheritedPaint {
     if (value === undefined) return current;
     const c = parseColor(value);
-    if (c === null) return current;
+    if (c === null) {
+      if (isUnsupportedColour(value)) drop("unsupported colours");
+      return current;
+    }
     if (c.kind === "none") return null;
     if (c.kind === "url") {
       const fb = c.fallback;
@@ -314,6 +320,9 @@ export function parseSvg(src: string): ParseResult {
     const cap = p["stroke-linecap"];
     const join = p["stroke-linejoin"];
     const own = p.color !== undefined ? parseColor(p.color) : null;
+    if (p.color !== undefined && own === null && isUnsupportedColour(p.color)) {
+      drop("unsupported colours");
+    }
     const color = own?.kind === "color" ? p.color! : parent.color;
     // `currentColor` is this element's `color`, resolved here where the inherited value is known.
     const current = (v: string | undefined) =>
@@ -414,6 +423,7 @@ export function parseSvg(src: string): ParseResult {
       drop(res.label);
       return null;
     }
+    if (res.g.stops.some((s) => s.unsupported)) drop("unsupported colours");
     // The geometric box in the shape's own space: `nodeBounds` applies the node's own transform,
     // so hand it the shape with an identity one.
     const box = nodeBounds({ ...shape, transform: IDENTITY }, IDENTITY);
