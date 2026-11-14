@@ -394,9 +394,11 @@ export function parseSvg(src: string): ParseResult {
    *  hidden group marks itself and its children stay ordinary — which is what makes the group
    *  round-trip as one `display="none"` rather than one per descendant. */
   const keyword = (v: string | undefined) => (v ?? "").trim().toLowerCase();
+  /** `collapse` hides an SVG element exactly as `hidden` does. */
+  const invisible = (v: string | undefined) => ["hidden", "collapse"].includes(keyword(v));
 
   function flagsOf(el: XmlElement, p: ReturnType<typeof props>) {
-    const hidden = keyword(p.display) === "none" || keyword(p.visibility) === "hidden";
+    const hidden = keyword(p.display) === "none" || invisible(p.visibility);
     const locked =
       el.attrs["data-sv-locked"] !== undefined || el.attrs["sodipodi:insensitive"] === "true";
     return { hidden, locked };
@@ -460,11 +462,7 @@ export function parseSvg(src: string): ParseResult {
     // `visibility` can be overridden by a descendant; `display: none` cannot. Reporting the latter
     // tells the user content was dropped when the picture was already right. A `style` value counts
     // the same as the attribute — that is the case the report exists for.
-    if (
-      keyword(p.display) !== "none" &&
-      keyword(p.visibility) === "hidden" &&
-      hasVisibleDescendant(el)
-    ) {
+    if (keyword(p.display) !== "none" && invisible(p.visibility) && hasVisibleDescendant(el)) {
       drop("nested visibility override");
     }
     if (!hidden && !locked) return resolved;
@@ -688,6 +686,12 @@ export function parseSvg(src: string): ParseResult {
   const rootProps = props(root);
   // `opacity` doesn't inherit, so the root's own is read for nothing (review L19, 2026-10-17).
   if (opacityValue(rootProps.opacity, 1) < 1) drop("document opacity");
+  // A hidden root draws nothing, and a root transform (SVG 2) moves the whole viewport; neither
+  // has a place in the model, so both are reported rather than applied or ignored.
+  if (keyword(rootProps.display) === "none" || invisible(rootProps.visibility)) {
+    drop("document visibility");
+  }
+  if (!isIdentity(parseTransform(root.attrs.transform ?? ""))) drop("document transform");
   const rootInh = inherit(ROOT_INHERITED, rootProps);
   const layers: Layer[] = [];
   let background: Paint | null = null;
@@ -711,11 +715,7 @@ export function parseSvg(src: string): ParseResult {
     if (kids.length > 0 && (!isIdentity(t) || opacity !== 1)) {
       kids = [{ kind: "group", id: newId(), transform: t, opacity, children: kids }];
     }
-    if (
-      keyword(p.display) !== "none" &&
-      keyword(p.visibility) === "hidden" &&
-      hasVisibleDescendant(el)
-    ) {
+    if (keyword(p.display) !== "none" && invisible(p.visibility) && hasVisibleDescendant(el)) {
       drop("nested visibility override");
     }
     return {
@@ -725,7 +725,7 @@ export function parseSvg(src: string): ParseResult {
         el.attrs["inkscape:label"] ??
         el.attrs.id ??
         `Layer ${index + 1}`,
-      visible: keyword(p.display) !== "none" && keyword(p.visibility) !== "hidden",
+      visible: keyword(p.display) !== "none" && !invisible(p.visibility),
       locked:
         el.attrs["data-sv-locked"] !== undefined || el.attrs["sodipodi:insensitive"] === "true",
       children: kids.map(place),

@@ -90,6 +90,36 @@ describe("unsupported colours", () => {
   });
 });
 
+describe("root and collapse visibility, root transform", () => {
+  const rect = '<rect width="5" height="5"/>';
+  it("reads visibility=collapse as hidden, on a shape and on a layer", () => {
+    const shape = parseSvg(svg(`<rect width="5" height="5" visibility="collapse"/>`));
+    expect(shape.doc.layers[0].children[0].hidden).toBe(true);
+    const layer = parseSvg(svg(`<g style="visibility: collapse">${rect}</g>`));
+    expect(layer.doc.layers[0].visible).toBe(false);
+  });
+
+  it("reports a hidden root rather than importing it visible", () => {
+    for (const root of [
+      'width="9" height="9" display="none"',
+      'width="9" height="9" visibility="hidden"',
+      'width="9" height="9" style="visibility: collapse"',
+    ]) {
+      expect(parseSvg(svg(rect, root)).dropped, root).toContain("document visibility");
+    }
+    expect(parseSvg(svg(rect, 'width="9" height="9" visibility="visible"')).dropped).toEqual([]);
+  });
+
+  it("reports a root transform", () => {
+    expect(parseSvg(svg(rect, 'width="9" height="9" transform="scale(2)"')).dropped).toContain(
+      "document transform",
+    );
+    expect(parseSvg(svg(rect, 'width="9" height="9" transform="translate(0 0)"')).dropped).toEqual(
+      [],
+    );
+  });
+});
+
 describe("stylesheets", () => {
   it("reports a <style> inside <defs> or any other skipped element", () => {
     for (const body of [
