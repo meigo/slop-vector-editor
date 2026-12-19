@@ -80,6 +80,7 @@ export type EditAction =
   | { kind: "tool"; tool: ToolId }
   | { kind: "delete" }
   | { kind: "duplicate" }
+  | { kind: "repeat" }
   | { kind: "clear" }
   | { kind: "commit" }
   | { kind: "nudge"; dx: number; dy: number }
@@ -103,6 +104,7 @@ const TOOL_KEYS: Readonly<Record<string, ToolId>> = {
   n: "node",
   h: "hand",
   g: "gradient",
+  i: "eyedropper",
   w: "warp",
 };
 
@@ -110,7 +112,7 @@ const TOOL_KEYS: Readonly<Record<string, ToolId>> = {
 export function editActionForKey(e: KeyLike): EditAction | null {
   const k = e.key.toLowerCase();
   if (e.metaKey || e.ctrlKey) {
-    if (k === "d") return { kind: "duplicate" };
+    if (k === "d") return { kind: e.shiftKey ? "repeat" : "duplicate" };
     if (k === "g") return { kind: e.shiftKey ? "ungroup" : "group" };
     if (k === "a") return { kind: e.shiftKey ? "invertSelection" : "selectAll" };
     // By physical key: Shift turns "]" into "}" on many layouts.

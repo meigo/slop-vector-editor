@@ -1,3 +1,4 @@
+import { resizeTransform, type RepeatTransform } from "./repeat";
 import type { Doc } from "../doc/document";
 import { duplicateNodes, rotateNodes, translateNodes } from "../doc/edits";
 import { droppedTitle, resizeNodes } from "../doc/resize";
@@ -145,9 +146,7 @@ function startDrag(ctx: ToolContext, p: Pending): Mode {
     const at = handleFramePoint(p.handle, p.frame.box);
     const grab = { x: at.x - pressed.x, y: at.y - pressed.y };
     const targets =
-      snapping && Math.abs(p.frame.angle) < FRAME_ANGLE_EPS
-        ? collectTargets(doc, [...ids, ...ids.flatMap((id) => ancestorIds(doc, id))])
-        : null;
+      snapping && Math.abs(p.frame.angle) < FRAME_ANGLE_EPS ? collectTargets(doc, ids) : null;
     return {
       ...common,
       kind: "resize",
@@ -180,16 +179,14 @@ function startDrag(ctx: ToolContext, p: Pending): Mode {
       ids: moveIds,
       duplicatedFrom,
       bounds: selectionBounds(base, moveIds),
-      targets: snapping
-        ? collectTargets(base, [...moveIds, ...moveIds.flatMap((id) => ancestorIds(base, id))])
-        : null,
+      targets: snapping ? collectTargets(base, moveIds) : null,
       last: { x: 0, y: 0 },
     };
   }
   return { ...common, kind: "marquee", base: p.start.mods.shift ? ids : [] };
 }
 
-function drag(ctx: ToolContext, m: Mode, e: ToolEvent): void {
+function drag(ctx: ToolContext, m: Mode, e: ToolEvent): RepeatTransform | undefined {
   switch (m.kind) {
     case "pending":
       return;
@@ -209,7 +206,7 @@ function drag(ctx: ToolContext, m: Mode, e: ToolEvent): void {
       showGuides(ctx, guides);
       m.last = { x: dx, y: dy };
       ctx.commit(translateNodes(m.base, m.ids, dx, dy));
-      return;
+      return { kind: "move", dx, dy, copy: !!m.duplicatedFrom };
     }
     case "resize": {
       const p = docToFrame(m.frame, e.doc);
@@ -238,7 +235,7 @@ function drag(ctx: ToolContext, m: Mode, e: ToolEvent): void {
           ctx.commit(
             resizeNodes(m.original, m.ids, frameResizeMap(m.frame.angle, m.frame.box, snapped)),
           );
-          return;
+          return resizeTransform(m.frame.box, snapped);
         }
       } else if (m.targets) {
         const axes = {
@@ -252,12 +249,12 @@ function drag(ctx: ToolContext, m: Mode, e: ToolEvent): void {
       showGuides(ctx, guides);
       const box = dragHandle(m.handle, m.frame.box, target, e.mods);
       ctx.commit(resizeNodes(m.original, m.ids, frameResizeMap(m.frame.angle, m.frame.box, box)));
-      return;
+      return resizeTransform(m.frame.box, box);
     }
     case "rotate": {
       const d = rotateDelta(m.centre, m.start.doc, e.doc, m.frame.angle, e.mods.shift);
       ctx.commit(rotateNodes(m.original, m.ids, d, m.centre));
-      return;
+      return { kind: "rotate", angle: d };
     }
     case "marquee": {
       // The rectangle is drawn on screen, so it is measured there (spec M24 §6.5).
@@ -405,7 +402,7 @@ export function createSelectTool(): Tool {
         return;
       }
       lastTap = null;
-      drag(ctx, m, e);
+      const transform = drag(ctx, m, e);
       ctx.setOverlay(null);
       if (m.kind === "marquee") return;
       // Once per drag, not per move: a non-uniform resize silently turns a title into an ordinary
@@ -430,7 +427,7 @@ export function createSelectTool(): Tool {
         // than `=== 0`.
         ctx.commit(m.original);
         ctx.setSelection(m.duplicatedFrom);
-      }
+      } else if (transform && ctx.doc() !== m.original) ctx.rememberTransform(transform);
       ctx.endGesture();
     },
 

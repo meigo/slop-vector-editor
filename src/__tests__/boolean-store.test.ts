@@ -4,6 +4,7 @@ import { IDENTITY } from "../geom/mat";
 import {
   app,
   booleanSelection,
+  registerGestureCancel,
   replaceDocument,
   setSelection,
   undo,
@@ -77,4 +78,32 @@ describe("booleanSelection when the selection moves during the await", () => {
     await booleanSelection("unite");
     expect(app.selection).toEqual(["b"]);
   });
+});
+
+it("a late boolean result leaves a newer drag intact", async () => {
+  setSelection(["a", "b"]);
+  const before = app.doc;
+  const running = booleanSelection("unite");
+  let cancelled = false;
+  registerGestureCancel(() => {
+    cancelled = true;
+  }, "select");
+  try {
+    await running;
+    expect(cancelled).toBe(false);
+    expect(app.doc).toBe(before);
+    expect(app.notices[0].text).toContain("try again");
+  } finally {
+    registerGestureCancel(null);
+  }
+});
+
+it("reopening the same snapshot retires a pending boolean result", async () => {
+  setSelection(["a", "b"]);
+  const before = app.doc;
+  const running = booleanSelection("unite");
+  replaceDocument(before, "Copy.svg", null, true);
+  await running;
+  expect(app.doc).toBe(before);
+  expect(app.canUndo).toBe(false);
 });

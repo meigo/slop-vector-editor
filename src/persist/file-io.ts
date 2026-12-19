@@ -40,14 +40,11 @@ const isAbort = (err: unknown) => err instanceof DOMException && err.name === "A
 
 export async function pickSvgFile(): Promise<OpenedFile | null> {
   if (window.showOpenFilePicker) {
-    try {
-      const [handle] = await window.showOpenFilePicker({ types: TYPES });
-      const file = await handle.getFile();
-      return { text: await file.text(), name: file.name, handle };
-    } catch (err) {
-      if (isAbort(err)) return null;
-      throw err;
-    }
+    const handles = await pick(() => window.showOpenFilePicker!({ types: TYPES }));
+    if (!handles) return null;
+    const [handle] = handles;
+    const file = await handle.getFile();
+    return { text: await file.text(), name: file.name, handle };
   }
   const file = await new Promise<File | null>((resolve) => {
     const input = document.createElement("input");
@@ -60,10 +57,25 @@ export async function pickSvgFile(): Promise<OpenedFile | null> {
   return file ? { text: await file.text(), name: file.name, handle: null } : null;
 }
 
-async function writeTo(handle: FileSystemFileHandle, text: string): Promise<void> {
-  const w = await handle.createWritable();
-  await w.write(text);
-  await w.close();
+/** Only the picker can be cancelled silently. An AbortError during I/O is a failure. */
+async function pick<T>(show: () => Promise<T>): Promise<T | null> {
+  try {
+    return await show();
+  } catch (err) {
+    if (isAbort(err)) return null;
+    throw err;
+  }
+}
+
+async function writeTo(handle: FileSystemFileHandle, data: string | Blob): Promise<void> {
+  const stream = await handle.createWritable();
+  try {
+    await stream.write(data);
+    await stream.close();
+  } catch (err) {
+    await stream.abort().catch(() => undefined);
+    throw err;
+  }
 }
 
 export async function writeSvgFile(
@@ -77,14 +89,12 @@ export async function writeSvgFile(
     return { name: handle.name, handle };
   }
   if (window.showSaveFilePicker) {
-    try {
-      const h = await window.showSaveFilePicker({ suggestedName: name, types: TYPES });
-      await writeTo(h, text);
-      return { name: h.name, handle: h };
-    } catch (err) {
-      if (isAbort(err)) return null;
-      throw err;
-    }
+    const target = await pick(() =>
+      window.showSaveFilePicker!({ suggestedName: name, types: TYPES }),
+    );
+    if (!target) return null;
+    await writeTo(target, text);
+    return { name: target.name, handle: target };
   }
   downloadBlob(new Blob([text], { type: "image/svg+xml" }), name);
   return { name, handle: null };
@@ -96,16 +106,12 @@ export async function writeSvgFile(
  *  the user cancelled the picker. */
 export async function writePngFile(blob: Blob, name: string): Promise<string | null> {
   if (window.showSaveFilePicker) {
-    try {
-      const handle = await window.showSaveFilePicker({ suggestedName: name, types: PNG_TYPES });
-      const w = await handle.createWritable();
-      await w.write(blob);
-      await w.close();
-      return handle.name;
-    } catch (err) {
-      if (isAbort(err)) return null;
-      throw err;
-    }
+    const target = await pick(() =>
+      window.showSaveFilePicker!({ suggestedName: name, types: PNG_TYPES }),
+    );
+    if (!target) return null;
+    await writeTo(target, blob);
+    return target.name;
   }
   downloadBlob(blob, name);
   return name;

@@ -1,8 +1,8 @@
 import { isHidden, type Node, type PathNode, type Subpath } from "../doc/document";
 import { cubicBounds, segmentCubic } from "./bezier";
 import { boxFromPoints, unionBox, type Box } from "./box";
-import { applyMat, isAxisAligned, multiply, type Mat } from "./mat";
-import { polygonSubpath, rectPath } from "./shapes";
+import { applyMat, multiply, type Mat } from "./mat";
+import { polygonSubpath } from "./shapes";
 
 function mapNode(m: Mat, n: PathNode): PathNode {
   return {
@@ -43,19 +43,16 @@ export function nodeBounds(node: Node, m: Mat): Box | null {
     }
     case "rect": {
       const r = Math.min(Math.max(node.rx, 0), node.w / 2, node.h / 2);
-      // Axis-aligned, the sharp box is exact for a rounded rect: the arcs sit inside the corners.
-      // Rotated or skewed, that box is the rotated square, which is larger than the arc.
-      if (r > 0 && !isAxisAligned(t)) {
-        return pathBounds([rectPath(node.x, node.y, node.w, node.h, r, r)], t);
-      }
-      return boxFromPoints(
-        [
-          { x: node.x, y: node.y },
-          { x: node.x + node.w, y: node.y },
-          { x: node.x + node.w, y: node.y + node.h },
-          { x: node.x, y: node.y + node.h },
-        ].map((p) => applyMat(t, p)),
-      );
+      // A rounded rectangle is its inset rectangle swept by a disk. Under
+      // any affine map their projected half-widths and half-heights add.
+      const hx = node.w / 2;
+      const hy = node.h / 2;
+      const c = applyMat(t, { x: node.x + hx, y: node.y + hy });
+      const extent = (a: number, b: number) =>
+        Math.abs(a) * (hx - r) + Math.abs(b) * (hy - r) + r * Math.hypot(a, b);
+      const ex = extent(t[0], t[2]);
+      const ey = extent(t[1], t[3]);
+      return { x: c.x - ex, y: c.y - ey, w: 2 * ex, h: 2 * ey };
     }
     case "ellipse": {
       const c = applyMat(t, { x: node.cx, y: node.cy });

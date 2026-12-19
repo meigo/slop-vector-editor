@@ -27,6 +27,8 @@ import {
   setOverlay,
   setCharOffset,
   setSelection,
+  setSelectionStyle,
+  rememberTransform,
   setTool,
 } from "../state/appState.svelte";
 import { TOOLS } from "./registry";
@@ -46,6 +48,8 @@ export const storeContext: ToolContext = {
   setNodeSel,
   setTool,
   setSelection,
+  samplePaint: (paint, slot) => setSelectionStyle({ [slot]: paint }),
+  rememberTransform,
   commit: commitDoc,
   beginGesture: beginToolGesture,
   endGesture: endToolGesture,

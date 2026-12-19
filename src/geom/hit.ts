@@ -5,7 +5,6 @@ import {
   type Node,
   type PathShape,
   type PolygonShape,
-  type RectShape,
   type Shape,
   type Subpath,
 } from "../doc/document";
@@ -14,66 +13,92 @@ import { flattenSubpath } from "./bezier";
 import { nodeBounds } from "./bounds";
 import { boxContains, type Box } from "./box";
 import { applyMat, IDENTITY, invert, multiply, type Mat } from "./mat";
-import { polygonSubpath, rectPath } from "./shapes";
+import { polygonSubpath } from "./shapes";
 import type { Vec } from "./vec";
 
 export type Hit = { layerId: string; nodeId: string };
 
-/** Flattened subpaths, cached per (immutable) subpath array and per scale bucket, so moving or
- *  rotating a path keeps the cache and zooming only adds one entry per power of two. */
-const flatCache = new WeakMap<readonly Subpath[], Map<number, Vec[][]>>();
+// A cubic stays within its control points' box. Reject distant probes before
+// flattening complex paths, and keep only the latest scale per immutable geometry.
+type PathProbe = {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+  bucket: number;
+  polys: Vec[][];
+};
+const probes = new WeakMap<readonly Subpath[], PathProbe>();
 
-const bucketOf = (scale: number) =>
-  scale > 0 && Number.isFinite(scale) ? 2 ** Math.round(Math.log2(scale)) : 1;
-
-function polylines(s: PathShape, scale: number): Vec[][] {
-  const bucket = bucketOf(scale);
-  let perScale = flatCache.get(s.subpaths);
-  if (!perScale) {
-    perScale = new Map();
-    flatCache.set(s.subpaths, perScale);
+function pathPolylines(s: PathShape, p: Vec, reach: number, scale: number): Vec[][] | null {
+  let probe = probes.get(s.subpaths);
+  if (!probe) {
+    let left = Infinity,
+      top = Infinity,
+      right = -Infinity,
+      bottom = -Infinity;
+    const include = (point: Vec) => {
+      left = Math.min(left, point.x);
+      top = Math.min(top, point.y);
+      right = Math.max(right, point.x);
+      bottom = Math.max(bottom, point.y);
+    };
+    for (const sp of s.subpaths)
+      for (const node of sp.nodes) {
+        include(node.p);
+        if (node.in) include(node.in);
+        if (node.out) include(node.out);
+      }
+    probe = { left, top, right, bottom, bucket: 0, polys: [] };
+    probes.set(s.subpaths, probe);
   }
-  let polys = perScale.get(bucket);
-  if (!polys) {
-    polys = s.subpaths.map((sp) => flattenSubpath(sp, bucket));
-    perScale.set(bucket, polys);
+  if (
+    p.x < probe.left - reach ||
+    p.x > probe.right + reach ||
+    p.y < probe.top - reach ||
+    p.y > probe.bottom + reach
+  )
+    return null;
+  const bucket = scale > 0 && Number.isFinite(scale) ? 2 ** Math.round(Math.log2(scale)) : 1;
+  if (probe.bucket !== bucket) {
+    probe.polys = s.subpaths.map((sp) => flattenSubpath(sp, bucket));
+    probe.bucket = bucket;
   }
-  return polys;
+  return probe.polys;
 }
 
-/** Ellipse outline sampled as a closed polyline, cached per (immutable) ellipse object. */
-const ellipseCache = new WeakMap<EllipseShape, Vec[][]>();
+/** Reflect into the first quadrant with the major axis horizontal. The normalized
+ * radius gives cheap lower and upper distance bounds. Only ambiguous probes
+ * need the nearest point, found by bisecting the derivative of squared distance. */
+function ellipseHit(s: EllipseShape, p: Vec, reach: number): boolean {
+  const horizontal = s.rx >= s.ry;
+  const a = Math.max(s.rx, s.ry);
+  const b = Math.min(s.rx, s.ry);
+  const dx = Math.abs(p.x - s.cx);
+  const dy = Math.abs(p.y - s.cy);
+  const x = horizontal ? dx : dy;
+  const y = horizontal ? dy : dx;
+  if (b <= 0) return Math.hypot(Math.max(0, x - a), y) <= reach;
+  if (x > a + reach || y > b + reach) return false;
+  const radius = Math.hypot(x / a, y / b);
+  if (s.style.fill && radius <= 1) return true;
+  const delta = Math.abs(radius - 1);
+  if (delta * a <= reach) return true;
+  if (delta * b > reach) return false;
 
-function ellipsePolylines(s: EllipseShape): Vec[][] {
-  let polys = ellipseCache.get(s);
-  if (!polys) {
-    const n = 64;
-    const pts: Vec[] = [];
-    for (let i = 0; i <= n; i++) {
-      const t = (2 * Math.PI * (i % n)) / n;
-      pts.push({ x: s.cx + s.rx * Math.cos(t), y: s.cy + s.ry * Math.sin(t) });
-    }
-    polys = [pts];
-    ellipseCache.set(s, polys);
+  // With u = tan(angle/2), sin = 2u/(1+u²), cos = (1-u²)/(1+u²).
+  // The derivative divided by sin is monotone on this quadrant.
+  let lo = 0,
+    hi = 1;
+  for (let i = 0; i < 48; i++) {
+    const u = (lo + hi) / 2;
+    const cos = (1 - u * u) / (1 + u * u);
+    const sin = (2 * u) / (1 + u * u);
+    if ((a * a - b * b) * cos * sin + b * y * cos > a * x * sin) lo = u;
+    else hi = u;
   }
-  return polys;
-}
-
-/** Rounded-rect outline, cached per (immutable) rect. A zero radius never comes here. */
-const rectCache = new WeakMap<RectShape, Vec[][]>();
-
-function rectRadius(s: RectShape): number {
-  return Math.min(Math.max(s.rx, 0), s.w / 2, s.h / 2);
-}
-
-function rectPolylines(s: RectShape): Vec[][] {
-  let polys = rectCache.get(s);
-  if (!polys) {
-    const r = rectRadius(s);
-    polys = [flattenSubpath(rectPath(s.x, s.y, s.w, s.h, r, r))];
-    rectCache.set(s, polys);
-  }
-  return polys;
+  const u = (lo + hi) / 2;
+  return Math.hypot((a * (1 - u * u)) / (1 + u * u) - x, (b * 2 * u) / (1 + u * u) - y) <= reach;
 }
 
 /** Polygon outline, cached per (immutable) polygon object. */
@@ -124,40 +149,27 @@ function insideNonzero(p: Vec, polys: Vec[][]): boolean {
   return winding !== 0;
 }
 
-function shapeHit(s: Shape, p: Vec, tol: number, scale = 1): boolean {
+export function shapeHit(s: Shape, p: Vec, tol: number, scale = 1): boolean {
   const reach = tol + (s.style.stroke ? s.style.strokeWidth / 2 : 0);
   switch (s.kind) {
     case "rect": {
-      // A corner radius is drawn; the sharp box both hits empty corners and misses the arc.
-      if (rectRadius(s) > 0) {
-        const polys = rectPolylines(s);
-        if (s.style.fill && insideNonzero(p, polys)) return true;
-        return distToPolylines(p, polys) <= reach;
-      }
-      const inside = p.x >= s.x && p.x <= s.x + s.w && p.y >= s.y && p.y <= s.y + s.h;
-      if (inside && s.style.fill) return true;
-      const d = inside
-        ? Math.min(p.x - s.x, s.x + s.w - p.x, p.y - s.y, s.y + s.h - p.y)
-        : Math.hypot(
-            Math.max(s.x - p.x, 0, p.x - (s.x + s.w)),
-            Math.max(s.y - p.y, 0, p.y - (s.y + s.h)),
-          );
-      return d <= reach;
+      // Signed distance to the inset box, offset by the corner radius.
+      const r = Math.min(Math.max(s.rx, 0), s.w / 2, s.h / 2);
+      const x = Math.abs(p.x - s.x - s.w / 2) - s.w / 2 + r;
+      const y = Math.abs(p.y - s.y - s.h / 2) - s.h / 2 + r;
+      const d = Math.hypot(Math.max(x, 0), Math.max(y, 0)) + Math.min(Math.max(x, y), 0) - r;
+      return (s.style.fill !== null && d <= 0) || Math.abs(d) <= reach;
     }
-    case "ellipse": {
-      const nx = (p.x - s.cx) / s.rx;
-      const ny = (p.y - s.cy) / s.ry;
-      const q = Math.sqrt(nx * nx + ny * ny);
-      if (q <= 1 && s.style.fill) return true;
-      return distToPolylines(p, ellipsePolylines(s)) <= reach;
-    }
+    case "ellipse":
+      return ellipseHit(s, p, reach);
     case "polygon": {
       const polys = polygonPolylines(s);
       if (s.style.fill && insideNonzero(p, polys)) return true;
       return distToPolylines(p, polys) <= reach;
     }
     case "path": {
-      const polys = polylines(s, scale);
+      const polys = pathPolylines(s, p, reach, scale);
+      if (!polys) return false;
       if (s.style.fill && insideNonzero(p, polys)) return true;
       return distToPolylines(p, polys) <= reach;
     }

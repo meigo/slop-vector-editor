@@ -1,3 +1,4 @@
+import { eyedropper } from "./eyedropper";
 import { createBrushTool } from "./brush-tool";
 import { createGradientTool } from "./gradient-tool";
 import { createNodeTool } from "./node-tool";
@@ -24,6 +25,7 @@ export const TOOLS: Readonly<Record<ToolId, Tool>> = {
   polygon: createPolygonTool(),
   pen: createPenTool(),
   brush: createBrushTool(),
+  eyedropper,
   text: createTextTool(),
   node: createNodeTool(),
   hand: createHandTool(),

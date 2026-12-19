@@ -140,3 +140,49 @@ describe("node snapping", () => {
     expect(collectTargets(d, ["p"], { nodes: true }).xs).not.toContain(15);
   });
 });
+
+it("snaps to visible nested anchors in document space without the moving branch's bounds", () => {
+  const path: Node = {
+    kind: "path",
+    id: "p",
+    transform: translate(3, 4),
+    style: DEFAULT_STYLE,
+    subpaths: [
+      {
+        closed: false,
+        nodes: [1, 6, 20].map((x) => ({ p: { x, y: 2 }, in: null, out: null, type: "corner" })),
+      },
+    ],
+  };
+  const group: Node = {
+    kind: "group",
+    id: "g",
+    opacity: 1,
+    transform: [2, 0, 0, 3, 100, 10],
+    children: [
+      rect("moving", 10, 10, 5, 5),
+      { ...path, locked: true },
+      { ...path, id: "hidden", hidden: true, transform: translate(90, 40) },
+    ],
+  };
+  const d = { ...createDoc(500, 500), layers: [layer("layer", [group])] };
+  const anchors = collectTargets(d, [], { nodes: true });
+  expect(anchors.xs).toContain(118);
+  expect(anchors.ys).toContain(28);
+  expect(anchors.xs).not.toContain(292);
+  const siblings = collectTargets(d, ["moving"]);
+  expect(siblings.xs).toEqual([0, 108, 127, 146, 250, 500]);
+  expect(siblings.ys).toEqual([0, 28, 28, 28, 250, 500]);
+  expect(collectTargets(d, ["g"], { nodes: true }).xs).toEqual([0, 250, 500]);
+});
+
+it("matches a full nearest-guide search at the ends, duplicates and ties", () => {
+  const targets = [-10, -3, -3, 1, 1, 5, 21];
+  for (let v = -25; v <= 40; v += 0.5) {
+    const closest = targets.reduce((a, b) => (Math.abs(a - v) <= Math.abs(b - v) ? a : b));
+    expect(snapValue([v], targets, 8)).toEqual(
+      Math.abs(closest - v) <= 8 ? { delta: closest - v, at: closest } : null,
+    );
+  }
+  expect(snapValue([1], [], 8)).toBeNull();
+});

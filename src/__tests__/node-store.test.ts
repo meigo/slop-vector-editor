@@ -624,3 +624,14 @@ describe("applyDocumentSize with a pen draft open", () => {
     setTool("select");
   });
 });
+
+it("refuses an anchored extension that would lose a transform on reload", async () => {
+  const { applyDocumentSize } = await import("../state/appState.svelte");
+  const base = createDoc(100, 100);
+  const far: Node = { ...rect("far", 0, 0, 10, 10), transform: [1, 0, 0, 1, 1e9, 0] };
+  const doc = { ...base, layers: [{ ...base.layers[0], children: [far] }] };
+  replaceDocument(doc, "Far.svg", null, true);
+  expect(applyDocumentSize({ mode: "extend", w: 200, h: 100, ax: 1, ay: 0 }, null)).toBe(false);
+  expect(app.doc).toBe(doc);
+  expect(app.canUndo).toBe(false);
+});

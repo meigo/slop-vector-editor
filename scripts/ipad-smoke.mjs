@@ -209,8 +209,7 @@ try {
   const hb = await canvas.boundingBox();
   const at = (fx, fy) => ({ x: hb.x + hb.width * fx, y: hb.y + hb.height * fy });
 
-  // 2. A real touch tap opens the File menu, and a tap outside closes it (there is no Escape on the
-  //    iPad; Escape is parked keyboard work).
+  // 2. A real touch tap opens the File menu, and a tap outside closes it.
   await page.getByRole("button", { name: /^File/ }).tap();
   await page.waitForTimeout(300);
   await page.screenshot({ path: `${OUT}/2-menu.png` });
@@ -219,6 +218,35 @@ try {
   await page.waitForTimeout(300);
   const closed = (await page.locator('[role="menu"]').count()) === 0;
   check(opened && closed, "a finger tap opens the File menu, and a tap outside closes it");
+
+  // External keyboard. The menus own the arrows, and a dialog restores the opener.
+  const fileButton = page.getByRole("button", { name: "File", exact: true });
+  const focused = (locator) => locator.evaluate((el) => el === document.activeElement);
+  await fileButton.focus();
+  await page.keyboard.press("Space");
+  const firstItem = page.getByRole("menuitem", { name: /^New/ });
+  const firstFocused = await focused(firstItem);
+  await page.keyboard.press("ArrowRight");
+  const inEdit = await focused(page.getByRole("menuitem", { name: /^Undo/ }));
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("End");
+  const atEnd = await focused(page.getByRole("menuitem", { name: /^Reset rotation/ }));
+  await page.keyboard.press("Home");
+  await page.keyboard.press("Enter");
+  const newDialog = page.getByRole("dialog", { name: "New document" });
+  await newDialog.waitFor();
+  const nameInput = newDialog.getByRole("textbox");
+  await nameInput.focus();
+  await page.keyboard.press("Shift+Tab");
+  const wrapped = await focused(newDialog.getByRole("button", { name: "Create", exact: true }));
+  await page.keyboard.press("Tab");
+  const returned = await focused(nameInput);
+  await page.keyboard.press("Escape");
+  await newDialog.waitFor({ state: "hidden" });
+  check(
+    firstFocused && inEdit && atEnd && wrapped && returned && (await focused(fileButton)),
+    "keyboard menus navigate with arrows, dialog Tab wraps and Escape restores File focus",
+  );
 
   // 3. A tapped control's title shows in the status bar — iPadOS has no hover tooltip, so this is
   //    the only way an icon's label reaches the user. A real tap: its lift fires `pointerout`, which

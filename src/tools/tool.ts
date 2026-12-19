@@ -1,3 +1,4 @@
+import type { RepeatTransform } from "./repeat";
 import type { Doc, Paint } from "../doc/document";
 import type { GradientKind, PaintSlot, StopEnd } from "../doc/paint-edit";
 import type { NodeRef } from "../doc/path-edit";
@@ -22,6 +23,7 @@ export type ToolEvent = {
 
 /** Transient drawing that is not part of the document (doc-space coordinates). */
 export type Overlay =
+  | { kind: "sample"; at: Vec; paint: Paint; slot: PaintSlot }
   /** The screen rectangle's four corners in document space (spec M24 §6.5). */
   | { kind: "marquee"; quad: Vec[] }
   | { kind: "guides"; xs: number[]; ys: number[] }
@@ -65,6 +67,8 @@ export interface ToolContext {
   setNodeSel(refs: readonly NodeRef[]): void;
   setTool(id: ToolId): void;
   setSelection(ids: readonly string[]): void;
+  samplePaint(paint: Paint, slot: PaintSlot): void;
+  rememberTransform(transform: RepeatTransform): void;
   commit(doc: Doc): void;
   beginGesture(): void;
   endGesture(): void;

@@ -183,3 +183,14 @@ describe("commitBrushStroke", () => {
     ]);
   });
 });
+
+it("a deferred undo belongs to the document where the stroke started", async () => {
+  const landing = commitBrushStroke(wavy());
+  undo();
+  replaceDocument(twoLayers(), "New.svg", null, true);
+  const edited = { ...app.doc, artboard: { ...app.doc.artboard, w: 123 } };
+  commitDoc(edited);
+  await landing;
+  expect(app.doc).toBe(edited);
+  expect(app.canUndo).toBe(true);
+});

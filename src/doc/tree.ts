@@ -23,71 +23,61 @@ export type Found = {
   parentGroup: Group | null;
 };
 
-type Inner = Omit<Found, "layer" | "layerIndex">;
+// Keep only the most recently queried tree. A WeakMap keyed by every revision
+// would retain a full index for each document still reachable through undo.
+type Entry = { found: Found; blocked: boolean };
+let indexedLayers: Doc["layers"] | undefined;
+let entries = new Map<string, Entry>();
 
-function search(
-  children: readonly Node[],
-  id: string,
-  parent: Mat,
-  parentGroup: Group | null,
-  prefix: readonly number[],
-): Inner | null {
-  for (let i = 0; i < children.length; i++) {
-    const node = children[i];
-    const path = [...prefix, i];
-    if (node.id === id) return { path, index: i, node, parent, parentGroup };
-    if (node.kind === "group") {
-      const inner = search(node.children, id, multiply(parent, node.transform), node, path);
-      if (inner) return inner;
+function indexFor(doc: Doc): ReadonlyMap<string, Entry> {
+  if (indexedLayers === doc.layers) return entries;
+  const index = new Map<string, Entry>();
+  doc.layers.forEach((layer, layerIndex) => {
+    function visit(
+      children: readonly Node[],
+      parent: Mat,
+      parentGroup: Group | null,
+      prefix: readonly number[],
+      inaccessible: boolean,
+    ) {
+      children.forEach((node, i) => {
+        const path = [...prefix, i];
+        const blocked = inaccessible || isHidden(node) || isLocked(node);
+        const found = { layer, layerIndex, path, index: i, node, parent, parentGroup };
+        index.set(node.id, { found, blocked });
+        if (node.kind === "group")
+          visit(node.children, multiply(parent, node.transform), node, path, blocked);
+      });
     }
-  }
-  return null;
+    visit(layer.children, IDENTITY, null, [], !layer.visible || layer.locked);
+  });
+  indexedLayers = doc.layers;
+  entries = index;
+  return index;
 }
 
 /** Spec (M3b) §2.1: a node at any depth, with the matrix of everything above it. */
 export function findNode(doc: Doc, id: string): Found | null {
-  for (let layerIndex = 0; layerIndex < doc.layers.length; layerIndex++) {
-    const layer = doc.layers[layerIndex];
-    const inner = search(layer.children, id, IDENTITY, null, []);
-    if (inner) return { layer, layerIndex, ...inner };
-  }
-  return null;
+  return indexFor(doc).get(id)?.found ?? null;
 }
 
 /** The groups above `id`, outermost first; empty when it sits directly in a layer. */
 export function ancestorIds(doc: Doc, id: string): string[] {
-  const walk = (children: readonly Node[], chain: string[]): string[] | null => {
-    for (const n of children) {
-      if (n.id === id) return chain;
-      if (n.kind === "group") {
-        const found = walk(n.children, [...chain, n.id]);
-        if (found) return found;
-      }
-    }
-    return null;
-  };
-  for (const layer of doc.layers) {
-    const found = walk(layer.children, []);
-    if (found) return found;
+  const index = indexFor(doc);
+  const ids: string[] = [];
+  let group = index.get(id)?.found.parentGroup;
+  while (group) {
+    ids.push(group.id);
+    group = index.get(group.id)?.found.parentGroup;
   }
-  return [];
+  return ids.reverse();
 }
 
-/** Ids a canvas gesture may select: inside a group, its direct children; otherwise the top-level
- *  nodes of visible, unlocked layers. */
-/** One node the user may reach right now, with the matrix its geometry sits in. */
 export type Reachable = { node: Node; layer: Layer; parent: Mat };
 
 /** True when this node, or anything containing it, is hidden or locked — its layer included. */
 export function blocked(doc: Doc, id: string): boolean {
-  const found = findNode(doc, id);
-  if (!found) return true;
-  if (!found.layer.visible || found.layer.locked) return true;
-  if (isHidden(found.node) || isLocked(found.node)) return true;
-  return ancestorIds(doc, id).some((a) => {
-    const f = findNode(doc, a);
-    return !f || isHidden(f.node) || isLocked(f.node);
-  });
+  return indexFor(doc).get(id)?.blocked ?? true;
 }
 
 /** The entered group's children, or **null** when that group cannot be entered right now — it is
@@ -131,29 +121,12 @@ export function selectableIds(doc: Doc, enteredGroupId: string | null = null): S
   return new Set(reachableNodes(doc, enteredGroupId).map((r) => r.node.id));
 }
 
-/** Every id on a visible, unlocked layer, at any depth. Pruning must not depend on where the user
- *  is, or entering a group would drop the selection it just made. */
-function existingIds(doc: Doc): Set<string> {
-  const out = new Set<string>();
-  const add = (n: Node) => {
-    // A hidden or locked node, and everything inside it, is out of reach — so hiding or locking a
-    // selected node deselects it through the ordinary prune rather than a special case (M9 §5).
-    if (isHidden(n) || isLocked(n)) return;
-    out.add(n.id);
-    if (n.kind === "group") for (const c of n.children) add(c);
-  };
-  for (const layer of doc.layers) {
-    if (!layer.visible || layer.locked) continue;
-    for (const n of layer.children) add(n);
-  }
-  return out;
-}
-
 export function pruneSelection(doc: Doc, ids: readonly string[]): readonly string[] {
-  const ok = existingIds(doc);
+  if (!ids.length) return ids;
+  const index = indexFor(doc);
   const seen = new Set<string>();
   const kept = ids.filter((id) => {
-    if (!ok.has(id) || seen.has(id)) return false;
+    if (index.get(id)?.blocked !== false || seen.has(id)) return false;
     seen.add(id);
     return true;
   });

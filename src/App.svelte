@@ -9,6 +9,7 @@
   import GoogleFontsDialog from "./lib/GoogleFontsDialog.svelte";
   import ModifierDock from "./lib/ModifierDock.svelte";
   import NewDocumentDialog from "./lib/NewDocumentDialog.svelte";
+  import OffsetDialog from "./lib/OffsetDialog.svelte";
   import Notices from "./lib/Notices.svelte";
   import ShareReadyDialog from "./lib/ShareReadyDialog.svelte";
   import Sidebar from "./lib/Sidebar.svelte";
@@ -187,6 +188,9 @@
     if (e.defaultPrevented) return;
     // Modals and menus own the keyboard (they handle Escape themselves).
     if (app.dialog || app.confirm || app.shareReady || app.contextMenu) return;
+    if (e.target instanceof Element && e.target.closest('[role="menu"]')) return;
+    // Keep native keyboard activation for focused buttons, including menu items.
+    if (e.target instanceof HTMLButtonElement && (e.key === " " || e.key === "Enter")) return;
     const scope = fieldScope(e.target);
     if (scope && !fieldPassesKey(scope, e)) return;
     if (e.key === " ") {
@@ -329,6 +333,8 @@
   <NewDocumentDialog />
 {:else if app.dialog === "settings"}
   <DocumentSettingsDialog />
+{:else if app.dialog === "offset"}
+  <OffsetDialog />
 {:else if app.dialog === "export"}
   <ExportPngDialog />
 {:else if app.dialog === "googleFonts"}

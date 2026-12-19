@@ -3,6 +3,7 @@
 
   let {
     label,
+    ariaLabel,
     value,
     min = -Infinity,
     max = Infinity,
@@ -14,6 +15,7 @@
     onliveend,
   }: {
     label: string;
+    ariaLabel?: string;
     value: number | null;
     min?: number;
     max?: number;
@@ -166,6 +168,7 @@
     <!-- Drag sideways to change (2026-09-28); `touch-pan-y` leaves a vertical finger-scroll of the
          panel to the browser, which then cancels the pointer stream and so ends any drag. -->
     <input
+      aria-label={ariaLabel}
       bind:this={input}
       class={[
         "field w-full min-w-0 touch-pan-y tabular-nums",

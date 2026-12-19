@@ -23,7 +23,7 @@ import { nodeBounds } from "../geom/bounds";
 import { IDENTITY, isIdentity, multiply, translate, type Mat } from "../geom/mat";
 import { polygonSubpath, rectPath } from "../geom/shapes";
 import type { PolygonGeometry } from "../geom/shapes";
-import type { Vec } from "../geom/vec";
+import { MAX_COORD, pathOutOfRange } from "./limits";
 import { MAX_TEXT_LENGTH, parseOverrides, parseTextOpts } from "../text/attrs";
 import { isUnsupportedColour, parseColor } from "./colors";
 import { fmt } from "./fmt";
@@ -129,9 +129,7 @@ const CSS_TRANSFORM = { key: "transform", label: "CSS transforms", plain: ["none
 const CAPS: readonly string[] = ["butt", "round", "square"];
 const JOINS: readonly string[] = ["miter", "round", "bevel"];
 
-/** Coordinates and lengths beyond this are rejected like non-finite ones: `fmt` overflows to
- *  "Infinity" well before this, so nothing bigger should ever reach the document. */
-export const MAX_COORD = 1e9;
+export { MAX_COORD } from "./limits";
 
 const POLY_NUM = /^[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?$/;
 
@@ -404,9 +402,7 @@ export function parseSvg(src: string): ParseResult {
     if (kept.length === 0) return null;
     // Numbers are range-checked one by one as they are read, but relative steps can still add up
     // past the limit (review L12); a coordinate that big overflows on the way back out.
-    const big = (v: Vec | null) =>
-      v !== null && !(Math.abs(v.x) <= MAX_COORD && Math.abs(v.y) <= MAX_COORD);
-    if (kept.some((sp) => sp.nodes.some((n) => big(n.p) || big(n.in) || big(n.out)))) {
+    if (pathOutOfRange(kept)) {
       drop("invalid coordinates");
       return null;
     }

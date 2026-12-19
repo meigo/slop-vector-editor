@@ -4,6 +4,7 @@
     Circle,
     Hand,
     MousePointer2,
+    Pipette,
     Pentagon,
     PenTool,
     Slash,
@@ -27,6 +28,7 @@
     { id: "pen", label: "Pen", key: "P", icon: PenTool },
     { id: "brush", label: "Brush", key: "B", icon: Brush },
     { id: "text", label: "Text", key: "T", icon: Type },
+    { id: "eyedropper", label: "Eyedropper", key: "I", icon: Pipette },
     { id: "gradient", label: "Gradient", key: "G", icon: GradientIcon },
     { id: "warp", label: "Warp", key: "W", icon: WarpIcon },
     { id: "hand", label: "Hand", key: "H", icon: Hand },
@@ -34,12 +36,12 @@
 </script>
 
 <nav
-  class="flex w-11 shrink-0 flex-col items-center gap-1 border-r border-line bg-panel py-2"
+  class="flex w-11 shrink-0 flex-col items-center gap-1 overflow-y-auto border-r border-line bg-panel py-2"
   aria-label="Tools"
 >
   {#each TOOL_BUTTONS as t (t.id)}
     <button
-      class={["icon-btn", app.toolId === t.id && "ui-on"]}
+      class={["icon-btn shrink-0", app.toolId === t.id && "ui-on"]}
       title="{t.label} ({t.key})"
       aria-label={t.label}
       aria-pressed={app.toolId === t.id}

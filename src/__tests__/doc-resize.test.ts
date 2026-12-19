@@ -427,3 +427,27 @@ it("outOfRange finds own-space coordinates a scale pushed past MAX_COORD", () =>
   expect(outOfRange(scaled)).toBe(true);
   expect(parseSvg(serializeDoc(scaled)).dropped).toContain("invalid coordinates");
 });
+
+it("detects a scaled control point beyond the SVG limit even when the curve fits", () => {
+  const path: PathShape = {
+    kind: "path",
+    id: "curve",
+    transform: IDENTITY,
+    style: DEFAULT_STYLE,
+    subpaths: [
+      {
+        closed: false,
+        nodes: [
+          { p: { x: 0, y: 0 }, in: null, out: { x: 6e8, y: 5 }, type: "corner" },
+          { p: { x: 1, y: 5 }, in: null, out: null, type: "corner" },
+        ],
+      },
+    ],
+  };
+  const doc = docWith([path]);
+  expect(scaleRefusal(doc, 2)).toBeNull();
+  expect(outOfRange(doc)).toBe(false);
+  const scaled = scaleDrawing(doc, 2);
+  expect(outOfRange(scaled)).toBe(true);
+  expect(parseSvg(serializeDoc(scaled)).dropped).toContain("invalid coordinates");
+});

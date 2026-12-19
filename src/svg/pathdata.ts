@@ -1,3 +1,4 @@
+import { MAX_COORD } from "./limits";
 import type { NodeType, PathNode, Subpath } from "../doc/document";
 import type { Vec } from "../geom/vec";
 import { arcToCubics } from "./arc";
@@ -33,10 +34,6 @@ export function subpathsToD(subpaths: Subpath[]): string {
 
 const NUM_RE = /[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/y;
 const CMD_RE = /[MmLlHhVvCcSsQqTtAaZz]/;
-
-/** Mirrors parse.ts's MAX_COORD; kept as a local copy because parse.ts imports parsePathData,
- *  so importing from parse.ts here would be a circular import. */
-const MAX_COORD = 1e9;
 
 class PathDataError extends Error {}
 /** A number a browser would read but the model can't hold: the path is cut there, unlike what a

@@ -205,3 +205,19 @@ polish.
 - [ ] **P2** Export PNG: Cancel during a slow export delivers nothing and closes nothing else.
 - [ ] **P2** Autosave in Safari after the app has been in the background a while: one edit, send
       the app to the background, reload — the edit is there.
+
+## 2026-12-19 — Menus and dialogs
+
+- [ ] With an external keyboard, open File with Space, move between menus with arrows,
+      open New, cycle through controls with Tab and Shift+Tab, then press Escape. Focus
+      should return to File without changing the drawing.
+- [ ] With touch, open Document settings and edit the name. Check keyboard placement,
+      scrolling and access to Apply in both orientations. Check the same in Export PNG.
+
+## 2026-12-19 — Sampling and path tools
+
+- [ ] Drag the Pencil across a gradient with Eyedropper. Check the preview and release
+      colour, then latch Shift to change the stroke. Try a finger with Fingers select on.
+- [ ] Alt-drag a shape with the dock, then use Edit ▸ Repeat transform twice.
+- [ ] Outline a stroked shape. Preview a negative offset and a positive offset in portrait
+      with the keyboard open. Verify Cancel leaves the drawing alone and Apply undoes once.

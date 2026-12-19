@@ -535,3 +535,16 @@ describe("mapNodes with a group and its own child both selected (review, 2026-11
     expect(setNodeLocked(l, ["g", "p"], true)).toBe(l);
   });
 });
+
+it("refreshes parent matrices and reachability after edits and undo with reused ids", () => {
+  const original = doc([{ children: [group("g", [rect("child")])] }]);
+  const changed = doc([
+    { children: [{ ...group("g", [rect("child")]), locked: true, transform: translate(23, 5) }] },
+  ]);
+  expect(pruneSelection(original, ["child"])).toEqual(["child"]);
+  expect(findNode(changed, "child")?.parent).toEqual(translate(23, 5));
+  expect(pruneSelection(changed, ["child"])).toEqual([]);
+  expect(ancestorIds(original, "child")).toEqual(["g"]);
+  expect(findNode(original, "child")?.parent).toEqual(IDENTITY);
+  expect(pruneSelection(original, ["child"])).toEqual(["child"]);
+});

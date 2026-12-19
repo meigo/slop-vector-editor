@@ -394,3 +394,35 @@ describe("radial gradients (spec M16 §3)", () => {
     );
   });
 });
+
+it("reuses path geometry across moves and refreshes it after a node edit", () => {
+  const shape: Shape = {
+    kind: "path",
+    id: "a",
+    transform: IDENTITY,
+    style: DEFAULT_STYLE,
+    subpaths: [
+      {
+        closed: false,
+        nodes: [
+          { p: { x: 1, y: 2 }, in: null, out: null, type: "corner" },
+          { p: { x: 3, y: 4 }, in: null, out: null, type: "corner" },
+        ],
+      },
+    ],
+  };
+  const first = shapeAttrs(shape).attrs;
+  first.d = "changed by caller";
+  const moved = shapeAttrs({ ...shape, transform: [1, 0, 0, 1, 20, 30] }).attrs;
+  expect(moved.d).toBe("M1 2 L3 4");
+  expect(moved.transform).toBeDefined();
+  const sp = shape.subpaths[0];
+  const edited = shapeAttrs({
+    ...shape,
+    subpaths: [
+      { ...sp, nodes: [sp.nodes[0], { ...sp.nodes[1], p: { x: 5, y: 6 }, type: "smooth" }] },
+    ],
+  }).attrs;
+  expect(edited.d).toBe("M1 2 L5 6");
+  expect(edited["data-sv-nodes"]).toBe("cs");
+});

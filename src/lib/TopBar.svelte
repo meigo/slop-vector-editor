@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { outlineRefusal } from "../doc/outline-edit";
   import { MOD, SHIFT_MOD } from "./mod-keys";
   import {
     BringToFront,
@@ -30,6 +31,8 @@
   import {
     app,
     booleanSelection,
+    cancelActiveGesture,
+    strokeToPath,
     breakApartSelection,
     bringSelectionForward,
     bringSelectionToFront,
@@ -41,6 +44,7 @@
     deleteSelectionOrNodes,
     deletesNodes,
     duplicateSelection,
+    repeatLastTransform,
     flattenSelection,
     flipSelection,
     alignSelection,
@@ -70,11 +74,9 @@
   import { selectionActions } from "../state/properties";
   import IconButton from "./IconButton.svelte";
 
-  let menuOpen = $state(false);
-  let selectOpen = $state(false);
-  let pathOpen = $state(false);
-  let objectOpen = $state(false);
-  let editOpen = $state(false);
+  import TopMenu from "./TopMenu.svelte";
+
+  let activeMenu = $state<string | null>(null);
   const mod = MOD;
   const shiftMod = SHIFT_MOD;
 
@@ -120,18 +122,18 @@
   const upright = $derived(viewAngle(app.view) === 0);
 
   function command(cmd: Command) {
-    menuOpen = false;
+    activeMenu = null;
     runCommand(cmd);
   }
 
   function dialog(kind: DialogKind) {
-    menuOpen = false;
+    activeMenu = null;
     app.dialog = kind;
   }
 
   /** Close the menu, then act — the same order the File menu uses. */
   function runSelect(action: () => void) {
-    selectOpen = false;
+    activeMenu = null;
     action();
   }
 
@@ -182,19 +184,19 @@
   ];
 
   function runObject(fn: () => void) {
-    objectOpen = false;
+    activeMenu = null;
     fn();
   }
 
   /** Undo and Redo are here because an Edit menu without them is a surprise, not because their
    *  icons are ever hidden — those two stay in the bar at every width. */
   function runEdit(fn: () => void) {
-    editOpen = false;
+    activeMenu = null;
     fn();
   }
 
   function runPath(op: BoolOp) {
-    pathOpen = false;
+    activeMenu = null;
     void booleanSelection(op);
   }
 
@@ -207,7 +209,7 @@
   };
 
   function runPathOp(op: PathOp) {
-    pathOpen = false;
+    activeMenu = null;
     PATH_RUN[op]();
   }
 </script>
@@ -222,423 +224,302 @@
 <header
   class="flex h-11 shrink-0 items-center gap-0.5 border-b border-line bg-panel px-1 min-[900px]:gap-1 min-[900px]:px-2"
 >
-  <div class="relative shrink-0">
+  <TopMenu label="File" bind:active={activeMenu}>
+    <button class="menu-item" role="menuitem" onclick={() => dialog("new")}>New…</button>
+    <button class="menu-item" role="menuitem" onclick={() => command("open")}>
+      Open… <span class="kbd">{mod}O</span>
+    </button>
     <button
-      class={[
-        "inline-flex h-8 shrink-0 items-center gap-1 rounded px-1 text-sm whitespace-nowrap hover:bg-raised min-[900px]:px-2",
-        menuOpen && "ui-on",
-      ]}
-      aria-haspopup="menu"
-      aria-expanded={menuOpen}
+      class="menu-item"
+      role="menuitem"
+      title="Add an SVG file's drawing to the current layer"
       onclick={() => {
-        selectOpen = false;
-        pathOpen = false;
-        objectOpen = false;
-        editOpen = false;
-        menuOpen = !menuOpen;
+        activeMenu = null;
+        void importDocument();
       }}
     >
-      File<span class="text-[10px] opacity-70">▾</span>
+      Import SVG…
     </button>
-    {#if menuOpen}
-      <button
-        class="fixed inset-0 z-40 cursor-default"
-        aria-label="Close menu"
-        tabindex="-1"
-        onclick={() => (menuOpen = false)}
-      ></button>
-      <div
-        class="absolute top-full left-0 z-50 mt-1 w-56 rounded border border-line bg-panel py-1 shadow-lg"
-        role="menu"
-      >
-        <button class="menu-item" role="menuitem" onclick={() => dialog("new")}>New…</button>
-        <button class="menu-item" role="menuitem" onclick={() => command("open")}>
-          Open… <span class="kbd">{mod}O</span>
-        </button>
-        <button
-          class="menu-item"
-          role="menuitem"
-          title="Add an SVG file's drawing to the current layer"
-          onclick={() => {
-            menuOpen = false;
-            void importDocument();
-          }}
-        >
-          Import SVG…
-        </button>
-        <button class="menu-item" role="menuitem" onclick={() => command("save")}>
-          Save <span class="kbd">{mod}S</span>
-        </button>
-        <button class="menu-item" role="menuitem" onclick={() => command("saveAs")}>
-          Save As… <span class="kbd">{shiftMod}S</span>
-        </button>
-        <button class="menu-item" role="menuitem" onclick={() => dialog("export")}>
-          Export PNG…
-        </button>
-        <div class="my-1 h-px bg-line"></div>
-        <button class="menu-item" role="menuitem" onclick={() => dialog("settings")}>
-          Document settings…
-        </button>
-        <button
-          class="menu-item"
-          role="menuitem"
-          aria-disabled={upright}
-          title={upright ? "Reset rotation — the page is upright" : "Reset rotation (⇧0)"}
-          onclick={() => {
-            if (!upright) command("resetRotation");
-          }}
-        >
-          Reset rotation <span class="kbd">⇧0</span>
-        </button>
-      </div>
-    {/if}
-  </div>
+    <button class="menu-item" role="menuitem" onclick={() => command("save")}>
+      Save <span class="kbd">{mod}S</span>
+    </button>
+    <button class="menu-item" role="menuitem" onclick={() => command("saveAs")}>
+      Save As… <span class="kbd">{shiftMod}S</span>
+    </button>
+    <button class="menu-item" role="menuitem" onclick={() => dialog("export")}>
+      Export PNG…
+    </button>
+    <div class="my-1 h-px bg-line"></div>
+    <button class="menu-item" role="menuitem" onclick={() => dialog("settings")}>
+      Document settings…
+    </button>
+    <button
+      class="menu-item"
+      role="menuitem"
+      aria-disabled={upright}
+      title={upright ? "Reset rotation — the page is upright" : "Reset rotation (⇧0)"}
+      onclick={() => {
+        if (!upright) command("resetRotation");
+      }}
+    >
+      Reset rotation <span class="kbd">⇧0</span>
+    </button>
+  </TopMenu>
 
-  <div class="relative shrink-0">
+  <TopMenu label="Edit" bind:active={activeMenu}>
     <button
-      class={[
-        "inline-flex h-8 shrink-0 items-center gap-1 rounded px-1 text-sm whitespace-nowrap hover:bg-raised min-[900px]:px-2",
-        editOpen && "ui-on",
-      ]}
-      aria-haspopup="menu"
-      aria-expanded={editOpen}
+      class="menu-item"
+      role="menuitem"
+      aria-disabled={!app.canUndo}
+      title={app.canUndo ? `Undo (${mod}Z)` : "Undo — nothing to undo"}
+      onclick={() => app.canUndo && runEdit(() => command("undo"))}
+    >
+      Undo <span class="kbd">{mod}Z</span>
+    </button>
+    <button
+      class="menu-item"
+      role="menuitem"
+      aria-disabled={!app.canRedo}
+      title={app.canRedo ? `Redo (${shiftMod}Z)` : "Redo — nothing to redo"}
+      onclick={() => app.canRedo && runEdit(() => command("redo"))}
+    >
+      Redo <span class="kbd">{shiftMod}Z</span>
+    </button>
+    <div class="my-1 h-px bg-line"></div>
+    <button
+      class="menu-item"
+      role="menuitem"
+      aria-disabled={none}
+      title={none ? "Cut — nothing selected" : `Cut (${mod}X)`}
+      onclick={() => !none && runEdit(cutToSystem)}
+    >
+      Cut <span class="kbd">{mod}X</span>
+    </button>
+    <button
+      class="menu-item"
+      role="menuitem"
+      aria-disabled={none}
+      title={none ? "Copy — nothing selected" : `Copy (${mod}C)`}
+      onclick={() => !none && runEdit(copyToSystem)}
+    >
+      Copy <span class="kbd">{mod}C</span>
+    </button>
+    <button
+      class="menu-item"
+      role="menuitem"
+      title="Paste ({mod}V)"
+      onclick={() => runEdit(() => void pasteFromClipboard())}
+    >
+      Paste <span class="kbd">{mod}V</span>
+    </button>
+    <button
+      class="menu-item"
+      role="menuitem"
+      title="Copy the artboard to the clipboard as a PNG"
       onclick={() => {
-        menuOpen = false;
-        selectOpen = false;
-        pathOpen = false;
-        objectOpen = false;
-        editOpen = !editOpen;
+        activeMenu = null;
+        void copyPng();
       }}
     >
-      Edit<span class="text-[10px] opacity-70">▾</span>
+      Copy as PNG
     </button>
-    {#if editOpen}
-      <button
-        class="fixed inset-0 z-40 cursor-default"
-        aria-label="Close menu"
-        tabindex="-1"
-        onclick={() => (editOpen = false)}
-      ></button>
-      <div
-        class="absolute top-full left-0 z-50 mt-1 w-56 rounded border border-line bg-panel py-1 shadow-lg"
-        role="menu"
-      >
-        <button
-          class="menu-item"
-          role="menuitem"
-          aria-disabled={!app.canUndo}
-          title={app.canUndo ? `Undo (${mod}Z)` : "Undo — nothing to undo"}
-          onclick={() => app.canUndo && runEdit(() => command("undo"))}
-        >
-          Undo <span class="kbd">{mod}Z</span>
-        </button>
-        <button
-          class="menu-item"
-          role="menuitem"
-          aria-disabled={!app.canRedo}
-          title={app.canRedo ? `Redo (${shiftMod}Z)` : "Redo — nothing to redo"}
-          onclick={() => app.canRedo && runEdit(() => command("redo"))}
-        >
-          Redo <span class="kbd">{shiftMod}Z</span>
-        </button>
-        <div class="my-1 h-px bg-line"></div>
-        <button
-          class="menu-item"
-          role="menuitem"
-          aria-disabled={none}
-          title={none ? "Cut — nothing selected" : `Cut (${mod}X)`}
-          onclick={() => !none && runEdit(cutToSystem)}
-        >
-          Cut <span class="kbd">{mod}X</span>
-        </button>
-        <button
-          class="menu-item"
-          role="menuitem"
-          aria-disabled={none}
-          title={none ? "Copy — nothing selected" : `Copy (${mod}C)`}
-          onclick={() => !none && runEdit(copyToSystem)}
-        >
-          Copy <span class="kbd">{mod}C</span>
-        </button>
-        <button
-          class="menu-item"
-          role="menuitem"
-          title="Paste ({mod}V)"
-          onclick={() => runEdit(() => void pasteFromClipboard())}
-        >
-          Paste <span class="kbd">{mod}V</span>
-        </button>
-        <button
-          class="menu-item"
-          role="menuitem"
-          title="Copy the artboard to the clipboard as a PNG"
-          onclick={() => {
-            editOpen = false;
-            void copyPng();
-          }}
-        >
-          Copy as PNG
-        </button>
-      </div>
-    {/if}
-  </div>
+    <button
+      class="menu-item"
+      role="menuitem"
+      aria-disabled={none || !app.lastTransform}
+      title="Repeat the last move, copy, resize, rotation or flip"
+      onclick={() => !none && app.lastTransform && runEdit(repeatLastTransform)}
+      >Repeat transform <span class="kbd">{shiftMod}D</span></button
+    >
+  </TopMenu>
 
-  <div class="relative shrink-0">
+  <TopMenu label="Select" bind:active={activeMenu}>
     <button
-      class={[
-        "inline-flex h-8 shrink-0 items-center gap-1 rounded px-1 text-sm whitespace-nowrap hover:bg-raised min-[900px]:px-2",
-        selectOpen && "ui-on",
-      ]}
-      aria-haspopup="menu"
-      aria-expanded={selectOpen}
-      onclick={() => {
-        menuOpen = false;
-        pathOpen = false;
-        objectOpen = false;
-        editOpen = false;
-        selectOpen = !selectOpen;
-      }}
+      class="menu-item"
+      role="menuitem"
+      aria-disabled={!anyInReach}
+      title={anyInReach ? `Select every object (${mod}A)` : "Select All — nothing to select"}
+      onclick={() => anyInReach && runSelect(selectAll)}
     >
-      Select<span class="text-[10px] opacity-70">▾</span>
+      Select All <span class="kbd">{mod}A</span>
     </button>
-    {#if selectOpen}
-      <button
-        class="fixed inset-0 z-40 cursor-default"
-        aria-label="Close menu"
-        tabindex="-1"
-        onclick={() => (selectOpen = false)}
-      ></button>
-      <div
-        class="absolute top-full left-0 z-50 mt-1 w-56 rounded border border-line bg-panel py-1 shadow-lg"
-        role="menu"
-      >
-        <button
-          class="menu-item"
-          role="menuitem"
-          aria-disabled={!anyInReach}
-          title={anyInReach ? `Select every object (${mod}A)` : "Select All — nothing to select"}
-          onclick={() => anyInReach && runSelect(selectAll)}
-        >
-          Select All <span class="kbd">{mod}A</span>
-        </button>
-        <button
-          class="menu-item"
-          role="menuitem"
-          title="Select what is not selected now ({shiftMod}A)"
-          onclick={() => runSelect(invertSelection)}
-        >
-          Invert Selection <span class="kbd">{shiftMod}A</span>
-        </button>
-        <button
-          class="menu-item"
-          role="menuitem"
-          aria-disabled={!anySelected}
-          title={anySelected ? "Clear the selection (Esc)" : "Deselect — nothing selected"}
-          onclick={() => anySelected && runSelect(deselectAll)}
-        >
-          Deselect <span class="kbd">Esc</span>
-        </button>
-        <div class="my-1 h-px bg-line"></div>
-        <button
-          class="menu-item"
-          role="menuitem"
-          aria-disabled={!actions.canSelectSameStyle}
-          title={actions.canSelectSameStyle
-            ? "Select every shape with this fill"
-            : `Same Fill Colour ${sameStyleReason}`}
-          onclick={() => actions.canSelectSameStyle && runSelect(() => selectSame("fill"))}
-        >
-          Same Fill Colour
-        </button>
-        <button
-          class="menu-item"
-          role="menuitem"
-          aria-disabled={!actions.canSelectSameStyle}
-          title={actions.canSelectSameStyle
-            ? "Select every shape with this stroke"
-            : `Same Stroke Colour ${sameStyleReason}`}
-          onclick={() => actions.canSelectSameStyle && runSelect(() => selectSame("stroke"))}
-        >
-          Same Stroke Colour
-        </button>
-        <button
-          class="menu-item"
-          role="menuitem"
-          aria-disabled={!actions.canSelectSameStyle}
-          title={actions.canSelectSameStyle
-            ? "Select every shape with this style"
-            : `Same Style ${sameStyleReason}`}
-          onclick={() => actions.canSelectSameStyle && runSelect(() => selectSame("style"))}
-        >
-          Same Style
-        </button>
-        <button
-          class="menu-item"
-          role="menuitem"
-          aria-disabled={!actions.canSelectSameKind}
-          title={actions.canSelectSameKind
-            ? "Select every shape of this kind"
-            : "Same Kind — nothing selected"}
-          onclick={() => actions.canSelectSameKind && runSelect(() => selectSame("kind"))}
-        >
-          Same Kind
-        </button>
-      </div>
-    {/if}
-  </div>
+    <button
+      class="menu-item"
+      role="menuitem"
+      title="Select what is not selected now ({shiftMod}A)"
+      onclick={() => runSelect(invertSelection)}
+    >
+      Invert Selection <span class="kbd">{shiftMod}A</span>
+    </button>
+    <button
+      class="menu-item"
+      role="menuitem"
+      aria-disabled={!anySelected}
+      title={anySelected ? "Clear the selection (Esc)" : "Deselect — nothing selected"}
+      onclick={() => anySelected && runSelect(deselectAll)}
+    >
+      Deselect <span class="kbd">Esc</span>
+    </button>
+    <div class="my-1 h-px bg-line"></div>
+    <button
+      class="menu-item"
+      role="menuitem"
+      aria-disabled={!actions.canSelectSameStyle}
+      title={actions.canSelectSameStyle
+        ? "Select every shape with this fill"
+        : `Same Fill Colour ${sameStyleReason}`}
+      onclick={() => actions.canSelectSameStyle && runSelect(() => selectSame("fill"))}
+    >
+      Same Fill Colour
+    </button>
+    <button
+      class="menu-item"
+      role="menuitem"
+      aria-disabled={!actions.canSelectSameStyle}
+      title={actions.canSelectSameStyle
+        ? "Select every shape with this stroke"
+        : `Same Stroke Colour ${sameStyleReason}`}
+      onclick={() => actions.canSelectSameStyle && runSelect(() => selectSame("stroke"))}
+    >
+      Same Stroke Colour
+    </button>
+    <button
+      class="menu-item"
+      role="menuitem"
+      aria-disabled={!actions.canSelectSameStyle}
+      title={actions.canSelectSameStyle
+        ? "Select every shape with this style"
+        : `Same Style ${sameStyleReason}`}
+      onclick={() => actions.canSelectSameStyle && runSelect(() => selectSame("style"))}
+    >
+      Same Style
+    </button>
+    <button
+      class="menu-item"
+      role="menuitem"
+      aria-disabled={!actions.canSelectSameKind}
+      title={actions.canSelectSameKind
+        ? "Select every shape of this kind"
+        : "Same Kind — nothing selected"}
+      onclick={() => actions.canSelectSameKind && runSelect(() => selectSame("kind"))}
+    >
+      Same Kind
+    </button>
+  </TopMenu>
 
-  <div class="relative shrink-0">
-    <button
-      class={[
-        "inline-flex h-8 shrink-0 items-center gap-1 rounded px-1 text-sm whitespace-nowrap hover:bg-raised min-[900px]:px-2",
-        pathOpen && "ui-on",
-      ]}
-      aria-haspopup="menu"
-      aria-expanded={pathOpen}
-      onclick={() => {
-        menuOpen = false;
-        selectOpen = false;
-        objectOpen = false;
-        editOpen = false;
-        pathOpen = !pathOpen;
-      }}
-    >
-      Path<span class="text-[10px] opacity-70">▾</span>
-    </button>
-    {#if pathOpen}
+  <TopMenu label="Path" bind:active={activeMenu}>
+    {#each BOOL_OPS as op (op)}
       <button
-        class="fixed inset-0 z-40 cursor-default"
-        aria-label="Close menu"
-        tabindex="-1"
-        onclick={() => (pathOpen = false)}
-      ></button>
-      <div
-        class="absolute top-full left-0 z-50 mt-1 w-56 rounded border border-line bg-panel py-1 shadow-lg"
-        role="menu"
+        class="menu-item"
+        role="menuitem"
+        aria-disabled={boolReason !== null}
+        title={boolReason === null ? BOOL_TITLE[op] : `${BOOL_LABEL[op]} — ${boolReason}`}
+        onclick={() => boolReason === null && runPath(op)}
       >
-        {#each BOOL_OPS as op (op)}
-          <button
-            class="menu-item"
-            role="menuitem"
-            aria-disabled={boolReason !== null}
-            title={boolReason === null ? BOOL_TITLE[op] : `${BOOL_LABEL[op]} — ${boolReason}`}
-            onclick={() => boolReason === null && runPath(op)}
-          >
-            {BOOL_LABEL[op]}
-          </button>
-        {/each}
-        <div class="my-1 h-px bg-line"></div>
-        {#each PATH_OPS as op (op)}
-          <button
-            class="menu-item"
-            role="menuitem"
-            aria-disabled={actions.pathReason[op] !== null}
-            title={actions.pathReason[op] === null
-              ? PATH_TITLE[op]
-              : `${PATH_LABEL[op]} — ${actions.pathReason[op]}`}
-            onclick={() => actions.pathReason[op] === null && runPathOp(op)}
-          >
-            {PATH_LABEL[op]}
-          </button>
-        {/each}
-      </div>
-    {/if}
-  </div>
+        {BOOL_LABEL[op]}
+      </button>
+    {/each}
+    <div class="my-1 h-px bg-line"></div>
+    {#each ["stroke", "offset"] as kind (kind)}
+      {@const stroke = kind === "stroke"}
+      {@const reason = outlineRefusal(app.doc, app.selection, stroke ? "stroke" : "offset")}
+      <button
+        class="menu-item"
+        role="menuitem"
+        aria-disabled={!!reason}
+        title={reason ??
+          (stroke ? "Turn the stroke into a filled path" : "Expand or inset closed shapes")}
+        onclick={() => {
+          if (reason) return;
+          activeMenu = null;
+          if (stroke) void strokeToPath();
+          else {
+            cancelActiveGesture();
+            app.dialog = "offset";
+          }
+        }}>{stroke ? "Stroke to path" : "Offset path…"}</button
+      >
+    {/each}
+    <div class="my-1 h-px bg-line"></div>
+    {#each PATH_OPS as op (op)}
+      <button
+        class="menu-item"
+        role="menuitem"
+        aria-disabled={actions.pathReason[op] !== null}
+        title={actions.pathReason[op] === null
+          ? PATH_TITLE[op]
+          : `${PATH_LABEL[op]} — ${actions.pathReason[op]}`}
+        onclick={() => actions.pathReason[op] === null && runPathOp(op)}
+      >
+        {PATH_LABEL[op]}
+      </button>
+    {/each}
+  </TopMenu>
 
-  <div class="relative">
-    <button
-      class={[
-        "inline-flex h-8 shrink-0 items-center gap-1 rounded px-1 text-sm whitespace-nowrap hover:bg-raised min-[900px]:px-2",
-        objectOpen && "ui-on",
-      ]}
-      aria-haspopup="menu"
-      aria-expanded={objectOpen}
-      onclick={() => {
-        menuOpen = false;
-        selectOpen = false;
-        pathOpen = false;
-        editOpen = false;
-        objectOpen = !objectOpen;
-      }}
-    >
-      Object<span class="text-[10px] opacity-70">▾</span>
-    </button>
-    {#if objectOpen}
+  <TopMenu label="Object" bind:active={activeMenu}>
+    {#each ARRANGE as a (a.label)}
       <button
-        class="fixed inset-0 z-40 cursor-default"
-        aria-label="Close menu"
-        tabindex="-1"
-        onclick={() => (objectOpen = false)}
-      ></button>
-      <div
-        class="absolute top-full left-0 z-50 mt-1 w-56 rounded border border-line bg-panel py-1 shadow-lg"
-        role="menu"
+        class="menu-item"
+        role="menuitem"
+        aria-disabled={!anySelected}
+        title={anySelected ? `${a.label} (${a.keys})` : `${a.label} — nothing selected`}
+        onclick={() => anySelected && runObject(a.run)}
       >
-        {#each ARRANGE as a (a.label)}
-          <button
-            class="menu-item"
-            role="menuitem"
-            aria-disabled={!anySelected}
-            title={anySelected ? `${a.label} (${a.keys})` : `${a.label} — nothing selected`}
-            onclick={() => anySelected && runObject(a.run)}
-          >
-            {a.label} <span class="kbd">{a.keys}</span>
-          </button>
-        {/each}
-        <div class="my-1 h-px bg-line"></div>
-        {#each MENU_ALIGNS as a (a.label)}
-          <button
-            class="menu-item"
-            role="menuitem"
-            aria-disabled={alignCount < a.min}
-            title={alignCount < a.min
-              ? `${a.label} — ${a.reason}`
-              : a.min === 1 && alignCount === 1
-                ? `${a.label} to the artboard`
-                : a.label}
-            onclick={() => alignCount >= a.min && runObject(a.run)}
-          >
-            {a.label}
-          </button>
-        {/each}
-        <div class="my-1 h-px bg-line"></div>
-        {#each FLIPS as f (f.axis)}
-          <button
-            class="menu-item"
-            role="menuitem"
-            aria-disabled={!anySelected}
-            title={anySelected ? `${f.label} (${f.keys})` : `${f.label} — nothing selected`}
-            onclick={() => anySelected && runObject(() => flipSelection(f.axis))}
-          >
-            {f.label} <span class="kbd">{f.keys}</span>
-          </button>
-        {/each}
-        <div class="my-1 h-px bg-line"></div>
-        <button
-          class="menu-item"
-          role="menuitem"
-          aria-disabled={!actions.canConvert}
-          title={actions.canConvert
-            ? "Convert to path"
-            : "Convert to path — select a rectangle, ellipse or polygon"}
-          onclick={() => actions.canConvert && runObject(convertSelectionToPath)}
-        >
-          Convert to path
-        </button>
-        <button
-          class="menu-item"
-          role="menuitem"
-          aria-disabled={!actions.canFlatten}
-          title={actions.canFlatten
-            ? "Flatten transform"
-            : "Flatten transform — select a moved or rotated path"}
-          onclick={() => actions.canFlatten && runObject(flattenSelection)}
-        >
-          Flatten transform
-        </button>
-      </div>
-    {/if}
-  </div>
+        {a.label} <span class="kbd">{a.keys}</span>
+      </button>
+    {/each}
+    <div class="my-1 h-px bg-line"></div>
+    {#each MENU_ALIGNS as a (a.label)}
+      <button
+        class="menu-item"
+        role="menuitem"
+        aria-disabled={alignCount < a.min}
+        title={alignCount < a.min
+          ? `${a.label} — ${a.reason}`
+          : a.min === 1 && alignCount === 1
+            ? `${a.label} to the artboard`
+            : a.label}
+        onclick={() => alignCount >= a.min && runObject(a.run)}
+      >
+        {a.label}
+      </button>
+    {/each}
+    <div class="my-1 h-px bg-line"></div>
+    {#each FLIPS as f (f.axis)}
+      <button
+        class="menu-item"
+        role="menuitem"
+        aria-disabled={!anySelected}
+        title={anySelected ? `${f.label} (${f.keys})` : `${f.label} — nothing selected`}
+        onclick={() => anySelected && runObject(() => flipSelection(f.axis))}
+      >
+        {f.label} <span class="kbd">{f.keys}</span>
+      </button>
+    {/each}
+    <div class="my-1 h-px bg-line"></div>
+    <button
+      class="menu-item"
+      role="menuitem"
+      aria-disabled={!actions.canConvert}
+      title={actions.canConvert
+        ? "Convert to path"
+        : "Convert to path — select a rectangle, ellipse or polygon"}
+      onclick={() => actions.canConvert && runObject(convertSelectionToPath)}
+    >
+      Convert to path
+    </button>
+    <button
+      class="menu-item"
+      role="menuitem"
+      aria-disabled={!actions.canFlatten}
+      title={actions.canFlatten
+        ? "Flatten transform"
+        : "Flatten transform — select a moved or rotated path"}
+      onclick={() => actions.canFlatten && runObject(flattenSelection)}
+    >
+      Flatten transform
+    </button>
+  </TopMenu>
 
   <!-- Unsaved = recoloured name, never an inserted glyph (guide §5: state must not move layout). -->
   <!-- Tapping the name opens Document settings, where it is renamed (2026-09-30). -->

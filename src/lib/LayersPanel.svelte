@@ -409,6 +409,7 @@
         <button
           type="button"
           class="h-8 min-w-0 flex-1 truncate text-left"
+          aria-pressed={isSelected}
           title={blocked
             ? `${nodeBlockedTitle(node, layer, inherited) ?? "Inside a hidden or locked group"} — double-click to rename`
             : `Select “${rowLabel(node)}” — double-click to rename`}
@@ -562,6 +563,7 @@
                     isCurrent && "font-medium",
                     blocked && "text-muted",
                   ]}
+                  aria-current={isCurrent ? "true" : undefined}
                   title="Make “{layer.name}” current — double-click to rename"
                   onclick={() => {
                     // Clicking a layer targets the layer itself, so the trash then deletes it

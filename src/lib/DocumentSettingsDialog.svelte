@@ -32,7 +32,14 @@
   // a height" (review L12, 2026-10-17).
   const side = (v: unknown, from: number) => (typeof v === "number" ? v / from : Number.NaN);
   const k = $derived(typed === "w" ? side(w, initial.w) : side(h, initial.h));
-  const refusal = $derived(mode === "scale" ? scaleRefusal(app.doc, k) : sizeRefusal(w, h));
+  // A pending brush outline is still in the original coordinate system.
+  const refusal = $derived(
+    app.brushPending.length > 0 && (w !== initial.w || h !== initial.h)
+      ? "Finishing brush strokes…"
+      : mode === "scale"
+        ? scaleRefusal(app.doc, k)
+        : sizeRefusal(w, h),
+  );
 
   function typedW() {
     typed = "w";
@@ -65,8 +72,8 @@
     const background = hasBackground ? { color, opacity: initial.background?.opacity ?? 1 } : null;
     const size: DocSize =
       mode === "scale" ? { mode, k } : { mode, w: Number(w), h: Number(h), ax, ay };
+    if (!applyDocumentSize(size, background)) return;
     renameDocument(name);
-    applyDocumentSize(size, background);
     close();
   }
 </script>

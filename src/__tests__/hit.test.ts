@@ -304,3 +304,68 @@ describe("hit-testing inside a group", () => {
     expect(marqueeSelect(d, all, "g")).toEqual(["a", "b"]);
   });
 });
+
+describe("thin curved outlines", () => {
+  const style = { ...outlineOnly, strokeWidth: 0.1 };
+  it("hits the actual ellipse between samples and misses the old chord", () => {
+    const e: Node = {
+      kind: "ellipse",
+      id: "e",
+      transform: IDENTITY,
+      style,
+      cx: 0,
+      cy: 0,
+      rx: 5000,
+      ry: 3000,
+    };
+    const d = doc({ children: [e] });
+    const angle = Math.PI / 64;
+    const x = e.rx * Math.cos(angle),
+      y = e.ry * Math.sin(angle);
+    expect(hitTest(d, at(x, y), 0)?.nodeId).toBe("e");
+    expect(hitTest(d, at(x * Math.cos(angle), y * Math.cos(angle)), 0)).toBeNull();
+    expect(hitTest(d, at(4999, 0), 0)).toBeNull();
+  });
+  it("hits the curved edge of a large rounded rectangle", () => {
+    const d = doc({
+      children: [
+        {
+          kind: "rect",
+          id: "r",
+          transform: IDENTITY,
+          style,
+          x: -5000,
+          y: -5000,
+          w: 10000,
+          h: 10000,
+          rx: 5000,
+        },
+      ],
+    });
+    const angle = Math.PI / 8;
+    expect(hitTest(d, at(5000 * Math.cos(angle), 5000 * Math.sin(angle)), 0)?.nodeId).toBe("r");
+    expect(hitTest(d, at(4999, 0), 0)).toBeNull();
+  });
+});
+
+it("keeps curved stroke hits beyond the anchors and accounts for stroke width", () => {
+  const path: Node = {
+    kind: "path",
+    id: "curve",
+    transform: IDENTITY,
+    style: outlineOnly,
+    subpaths: [
+      {
+        closed: false,
+        nodes: [
+          { p: at(0, 0), in: null, out: at(0, 100), type: "corner" },
+          { p: at(100, 0), in: at(100, 100), out: null, type: "corner" },
+        ],
+      },
+    ],
+  };
+  const d = doc({ children: [path] });
+  expect(hitTest(d, at(500, 500), 1)).toBeNull();
+  expect(hitTest(d, at(50, 75), 1)?.nodeId).toBe("curve");
+  expect(hitTest(d, at(-2.5, 0), 1)?.nodeId).toBe("curve");
+});

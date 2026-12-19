@@ -14,6 +14,7 @@ import {
   type RadialGradient,
   type Shape,
   type Style,
+  type Subpath,
   type TextMeta,
 } from "../doc/document";
 import { isIdentity, type Mat } from "../geom/mat";
@@ -168,6 +169,18 @@ function flagAttrs(n: Node): Attrs {
   };
 }
 
+// A transform or paint change preserves the immutable geometry. Reuse its
+// formatted SVG strings across drag frames without retaining discarded paths.
+const pathCache = new WeakMap<Subpath[], { d: string; "data-sv-nodes": string }>();
+function pathAttrs(subpaths: Subpath[]) {
+  let attrs = pathCache.get(subpaths);
+  if (!attrs) {
+    attrs = { d: subpathsToD(subpaths), "data-sv-nodes": nodeTypesAttr(subpaths) };
+    pathCache.set(subpaths, attrs);
+  }
+  return attrs;
+}
+
 export function shapeAttrs(s: Shape): { tag: "rect" | "ellipse" | "path"; attrs: Attrs } {
   const common = {
     ...transformAttr(s.transform),
@@ -209,8 +222,7 @@ export function shapeAttrs(s: Shape): { tag: "rect" | "ellipse" | "path"; attrs:
       return {
         tag: "path",
         attrs: {
-          d: subpathsToD(s.subpaths),
-          "data-sv-nodes": nodeTypesAttr(s.subpaths),
+          ...pathAttrs(s.subpaths),
           ...textAttrs(s.text),
           ...common,
         },

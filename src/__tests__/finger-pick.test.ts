@@ -12,7 +12,7 @@ describe("finger picking", () => {
   });
 
   it("reaches only the tools where a tap picks, never a drawing tool", () => {
-    for (const t of ["select", "node", "gradient", "text"] as const)
+    for (const t of ["select", "node", "gradient", "text", "eyedropper"] as const)
       expect(fingerPicks(t)).toBe(true);
     for (const t of [
       "brush",

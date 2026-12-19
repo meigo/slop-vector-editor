@@ -7,7 +7,13 @@ import type { ToolId } from "../tools/types";
  *  a node, a title, a gradient stop); a finger that moves still pans, and a drawing tool never gets
  *  a finger. Off by default: the safer mode for drawing with the Pencil. */
 
-const PICKING: ReadonlySet<ToolId> = new Set<ToolId>(["select", "node", "gradient", "text"]);
+const PICKING: ReadonlySet<ToolId> = new Set<ToolId>([
+  "select",
+  "node",
+  "gradient",
+  "text",
+  "eyedropper",
+]);
 
 export function fingerPicks(tool: ToolId): boolean {
   return PICKING.has(tool);

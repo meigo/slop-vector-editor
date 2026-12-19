@@ -1,3 +1,4 @@
+import { MAX_COORD } from "./limits";
 import {
   flatIfDegenerate,
   isGradient,
@@ -15,10 +16,6 @@ import type { XmlElement } from "./xml";
 
 /** Spec M15 §4 (linear) and M16 §4 (radial): foreign paint servers, resolved into our two- or
  *  three-point model exactly or not at all. */
-
-/** Mirrors parse.ts's MAX_COORD; kept as a local copy because parse.ts imports foldLinear and
- *  resolveServer, so importing from parse.ts here would be a circular import (invariant 8). */
-const MAX_COORD = 1e9;
 
 export type Len = { v: number; pct: boolean };
 /** `unsupported` marks a stop colour a browser could draw but `parseColor` can't read (it is

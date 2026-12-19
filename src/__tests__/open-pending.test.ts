@@ -36,3 +36,20 @@ describe("openDocument with a brush stroke still landing", () => {
     expect(app.fileName).toBe("Other.svg");
   });
 });
+
+it("ignores an open picker after a different document replaces its target", async () => {
+  replaceDocument(createDoc(50, 50), "Mine.svg", null, true);
+  const opening = openDocument();
+  replaceDocument(createDoc(20, 20), "Replacement.svg", null, true);
+  await opening;
+  expect(app.fileName).toBe("Replacement.svg");
+});
+
+it("does not ask twice for the same pending stroke", async () => {
+  replaceDocument(createDoc(50, 50), "Mine.svg", null, true);
+  app.brushPending = [{ outline: [], fill: { color: "#000000", opacity: 1 }, opacity: 1 }];
+  const opening = openDocument();
+  app.confirm!.resolve(true);
+  await opening;
+  expect(app.fileName).toBe("Other.svg");
+});

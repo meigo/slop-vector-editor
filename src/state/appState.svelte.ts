@@ -1,7 +1,10 @@
-import { booleanShapes, type BoolOutcome } from "../doc/boolean-edit";
+import { exceedsLimit } from "../svg/limits";
+import { expandStrokes } from "../doc/outline-edit";
+import { booleanShapes } from "../doc/boolean-edit";
 import {
   extendCanvas,
   outOfRange,
+  nodeOutOfRange,
   scaleDrawing,
   scaleRefusal,
   type Anchor,
@@ -29,7 +32,6 @@ import {
   addShape,
   convertToPath,
   deleteNodes,
-  duplicateNodes,
   enablePaint,
   flattenSkips,
   flattenTransform,
@@ -40,7 +42,6 @@ import {
   setArtboard,
   setRectRadius,
   setStyle,
-  translateNodes,
   type PolygonPatch,
 } from "../doc/edits";
 import {
@@ -67,7 +68,7 @@ import {
   type AlignOp,
   type DistributeAxis,
 } from "../doc/align";
-import { flipNodes, type FlipAxis } from "../doc/flip";
+import { type FlipAxis } from "../doc/flip";
 import { groupNodes, ungroupNodes } from "../doc/group";
 import {
   closeSubpath,
@@ -96,7 +97,7 @@ import {
   subdivideSelection,
   PATH_LABEL,
 } from "../doc/path-ops";
-import { simplifyShapes, type SimplifyOutcome } from "../doc/simplify-edit";
+import { simplifyShapes } from "../doc/simplify-edit";
 import { allIds, invertIds, sameIds, type MatchField } from "../doc/select-match";
 import { filterToSelection } from "../doc/subset";
 import { ancestorIds, blocked, findNode, mapNodes, pruneSelection, shapesOf } from "../doc/tree";
@@ -181,7 +182,8 @@ import {
   pngFileName,
   type ExportRegion,
 } from "./export-plan";
-import { applyGeometryField, type GeometryField } from "./properties";
+import { repeatOn, type RepeatTransform } from "../tools/repeat";
+import { geometryTransform, type GeometryField } from "./properties";
 import {
   beginGesture,
   commit,
@@ -204,7 +206,7 @@ import {
 } from "./viewport";
 
 export type Notice = { id: number; kind: "info" | "error"; text: string };
-export type DialogKind = "new" | "settings" | "export" | "googleFonts" | null;
+export type DialogKind = "offset" | "new" | "settings" | "export" | "googleFonts" | null;
 export type ConfirmRequest = {
   text: string;
   confirmLabel: string;
@@ -214,14 +216,12 @@ export type ConfirmRequest = {
  *  so it follows `ConfirmRequest`'s shape rather than the `DialogKind` enum. */
 export type ShareReadyRequest = {
   file: File;
-  /** A document save rather than an export: only a document retires the dirty marker. */
-  isDoc: boolean;
+  /** Only document saves update the saved snapshot. */
+  onSaved?: () => void;
   /** Extra context for the notice, e.g. a PNG's pixel size. */
   note: string;
   /** The browser's own message when a direct share failed outright; empty for an expired tap. */
   error: string;
-  /** The document the file was built from, so a later share marks exactly it saved. */
-  doc: Doc | null;
 };
 export type ContextMenuState = { x: number; y: number } | null;
 export type { TextEdit };
@@ -298,6 +298,7 @@ class AppState {
    *  path needs an outline — so without this the canvas kept drawing the old text under the caret.
    *  `NodeView` hides the edited title while it is set. */
   editEmpty = $state(false);
+  lastTransform = $state.raw<RepeatTransform | null>(null);
   /** Which paint the Gradient tool edits (spec M15 §6). Not saved, not undoable; kept for the
    *  session. */
   gradientTarget = $state<PaintSlot>("fill");
@@ -608,34 +609,56 @@ export function endToolGesture(): void {
   if (!insideTyping()) endDocGesture();
 }
 
-export function undo(): void {
-  // A stroke still landing is the newest edit: undoing now would take the one before it, and the
-  // stroke landing after would wipe that from redo (review L3, 2026-10-17). Wait for it.
+/** A stroke still landing is the newest edit. Undoing before it lands would
+ * remove the previous edit and then lose redo. Never follow it into a new file. */
+function moveHistory(direction: "undo" | "redo"): void {
   if (app.brushPending.length > 0) {
-    void brushChain.then(undo);
+    const current = trackDocument();
+    void brushChain.then(() => {
+      if (current()) moveHistory(direction);
+    });
     return;
   }
   leaveTextEdit(false);
   cancelToolGesture();
-  // Mid-drag in a panel control the undo would close its bracket and leave every later value its
-  // own step (review L1, 2026-10-17). The drag owns the document until it lets go.
+  // A panel drag owns the document until it lets go.
   if (insideUiGesture()) return;
-  if (!canUndo(app.session.history)) return;
+  const back = direction === "undo";
+  if (!(back ? canUndo : canRedo)(app.session.history)) return;
   discardToolDraft();
-  setSession(undoSession(app.session));
+  setSession((back ? undoSession : redoSession)(app.session));
+}
+
+export function undo(): void {
+  moveHistory("undo");
 }
 
 export function redo(): void {
-  if (app.brushPending.length > 0) {
-    void brushChain.then(redo);
-    return;
-  }
-  leaveTextEdit(false);
-  cancelToolGesture();
-  if (insideUiGesture()) return;
-  if (!canRedo(app.session.history)) return;
-  discardToolDraft();
-  setSession(redoSession(app.session));
+  moveHistory("redo");
+}
+
+let documentEpoch = 0;
+let fileRevision = 0;
+
+/** Ordinary edits keep the same document, even though each edit creates a new Doc. */
+export function trackDocument() {
+  const epoch = documentEpoch;
+  return () => epoch === documentEpoch;
+}
+
+/** Carry the saved snapshot through pickers and share retries. A rename or replacement
+ * invalidates the destination, while edits stay dirty relative to this snapshot. */
+export function captureSave() {
+  const revision = ++fileRevision;
+  const { doc, fileName, fileHandle } = app;
+  return {
+    doc,
+    fileName,
+    fileHandle,
+    complete(name: string, handle: FileSystemFileHandle | null) {
+      if (revision === fileRevision) markDocSaved(doc, name, handle);
+    },
+  };
 }
 
 export function replaceDocument(
@@ -657,7 +680,15 @@ export function replaceDocument(
   app.nodeSel = [];
   app.gradientMemory.clear();
   app.collapsedRows = {}; // another document's ids
-  brushEpoch++;
+  documentEpoch++;
+  app.lastTransform = null;
+  if (app.dialog === "offset") app.dialog = null;
+  queuedPatch = null;
+  queuedTarget = null;
+  brushChain = Promise.resolve();
+  fileRevision++;
+  app.shareReady = null;
+  app.confirm?.resolve(false);
   app.brushPending = [];
   app.fileName = fileName;
   app.fileHandle = handle;
@@ -670,6 +701,7 @@ export function replaceDocument(
 export function renameDocument(name: string): void {
   const next = svgFileName(name);
   if (next === app.fileName) return;
+  fileRevision++;
   app.fileName = next;
   app.fileHandle = null;
 }
@@ -694,16 +726,16 @@ export function markDocSaved(
  *  it is not optional. */
 export function reportDelivery(
   result: DeliverResult,
-  { file, isDoc, note, doc }: { file: File; isDoc: boolean; note: string; doc: Doc | null },
+  { file, note, onSaved }: Omit<ShareReadyRequest, "error">,
 ): void {
   const tail = note ? ` — ${note}` : "";
   switch (result.kind) {
     case "shared":
-      if (isDoc && doc) markDocSaved(doc, file.name, null);
+      onSaved?.();
       notify("info", `Sent ${file.name} to the share sheet${tail}.`);
       return;
     case "downloaded":
-      if (isDoc && doc) markDocSaved(doc, file.name, null);
+      onSaved?.();
       notify("info", `Downloaded ${file.name}${tail}.`);
       return;
     case "dismissed":
@@ -711,7 +743,7 @@ export function reportDelivery(
       notify("info", `${file.name} was not saved — the share sheet was closed.`);
       return;
     case "ready":
-      app.shareReady = { file, isDoc, note, error: result.error, doc };
+      app.shareReady = { file, note, error: result.error, onSaved };
       return;
   }
 }
@@ -722,13 +754,13 @@ export async function shareReadyRetry(): Promise<void> {
   const r = app.shareReady;
   if (!r) return;
   const out = await shareFile(r.file);
+  if (app.shareReady !== r) return;
   if (out.outcome === "shared") {
     app.shareReady = null;
     reportDelivery({ kind: "shared" }, r);
     return;
   }
-  // Something cleared the dialog while the sheet was up — do not resurrect it.
-  if (app.shareReady !== r) return;
+
   app.shareReady = {
     ...r,
     error:
@@ -821,6 +853,7 @@ export function hasUnsavedWork(): boolean {
 }
 
 export function askConfirm(text: string, confirmLabel: string): Promise<boolean> {
+  if (app.confirm) return Promise.resolve(false);
   return new Promise((resolve) => {
     app.confirm = {
       text,
@@ -980,7 +1013,7 @@ export function toggleSnap(): void {
 export type DocSize =
   { mode: "extend"; w: number; h: number; ax: Anchor; ay: Anchor } | { mode: "scale"; k: number };
 
-export function applyDocumentSize(size: DocSize, background: Paint | null): void {
+export function applyDocumentSize(size: DocSize, background: Paint | null): boolean {
   cancelActiveGesture();
   // A pen draft is in the old page's coordinates: finish it first, so the resize moves or scales
   // it with everything else (review M1, 2026-10-17).
@@ -989,7 +1022,7 @@ export function applyDocumentSize(size: DocSize, background: Paint | null): void
     const reason = scaleRefusal(app.doc, size.k);
     if (reason) {
       notify("error", `Document size — ${reason}.`);
-      return;
+      return false;
     }
   }
   const { w, h } = app.doc.artboard;
@@ -998,12 +1031,23 @@ export function applyDocumentSize(size: DocSize, background: Paint | null): void
     const scaled = scaleDrawing(painted, size.k);
     if (outOfRange(scaled)) {
       notify("error", `Document size — scaling by ${size.k}× would put the drawing out of range.`);
-      return;
+      return false;
     }
     // Remembered gradients are at the old scale (invariant 46); restoring one would be the wrong size.
     if (scaled !== painted) app.gradientMemory.clear();
     commitDoc(scaled);
-  } else commitDoc(extendCanvas(painted, size.w, size.h, size.ax, size.ay));
+  } else {
+    const extended = extendCanvas(painted, size.w, size.h, size.ax, size.ay);
+    if (
+      extended.layers !== painted.layers &&
+      extended.layers.some((l) => l.children.some((n) => n.transform.some(exceedsLimit)))
+    ) {
+      notify("error", "Document size — moving the drawing would put it out of range.");
+      return false;
+    }
+    commitDoc(extended);
+  }
+  return true;
 }
 
 export function deleteSelection(): void {
@@ -1011,17 +1055,49 @@ export function deleteSelection(): void {
   if (app.selection.length > 0) commitDoc(deleteNodes(app.doc, app.selection));
 }
 
+export function rememberTransform(op: RepeatTransform): void {
+  app.lastTransform = op;
+}
+
+function transformSelection(op: RepeatTransform): void {
+  const ids = app.selection;
+  if (!ids.length) return;
+  const before = app.doc;
+  const result = repeatOn(before, ids, op);
+  if (result.doc === before) return;
+  if (
+    result.ids.some((id) => {
+      const node = findNode(result.doc, id)?.node;
+      return (
+        node && (op.kind === "resize" ? nodeOutOfRange(node) : node.transform.some(exceedsLimit))
+      );
+    })
+  ) {
+    notify("info", "That transformation would put the drawing out of range.");
+    return;
+  }
+  commitDoc(result.doc);
+  if (result.ids !== ids) setSelection(result.ids);
+  rememberTransform(op);
+  if (op.kind === "resize" && droppedTitle(before, result.doc, ids))
+    notify("info", "Resizing one axis made the text no longer editable — undo to keep it.");
+}
+
+export function repeatLastTransform(): void {
+  cancelActiveGesture();
+  if (!app.lastTransform || !app.selection.length)
+    return notify("info", "Select an object and make a transformation first.");
+  transformSelection(app.lastTransform);
+}
+
 export function duplicateSelection(): void {
   cancelActiveGesture();
-  const r = duplicateNodes(app.doc, app.selection, 10, 10);
-  if (r.ids.length === 0) return;
-  commitDoc(r.doc);
-  setSelection(r.ids);
+  transformSelection({ kind: "move", dx: 10, dy: 10, copy: true });
 }
 
 export function nudgeSelection(dx: number, dy: number): void {
   cancelActiveGesture();
-  if (app.selection.length > 0) commitDoc(translateNodes(app.doc, app.selection, dx, dy));
+  transformSelection({ kind: "move", dx, dy });
 }
 
 export function convertSelectionToPath(): void {
@@ -1034,7 +1110,7 @@ export function convertSelectionToPath(): void {
 export function flipSelection(axis: FlipAxis): void {
   cancelActiveGesture();
   if (app.selection.length === 0) return;
-  commitDoc(flipNodes(app.doc, app.selection, axis));
+  transformSelection({ kind: "flip", axis });
 }
 
 /** Align (spec M19): several selected objects to their bounds, a single one to the artboard. */
@@ -1195,79 +1271,87 @@ export function setSelectionGradientMidAuto(which: PaintSlot, auto: boolean): vo
 
 export function applyGeometry(field: GeometryField, value: number): void {
   cancelActiveGesture();
+  const op = geometryTransform(app.doc, app.selection, field, value);
+  if (!op) return;
   const before = app.doc;
-  const next = applyGeometryField(before, app.selection, field, value);
-  commitDoc(next);
-  // W and H change one axis, so they are non-uniform by construction and always cost a title its
-  // text (spec M10e §7). Worth saying out loud here more than anywhere: unlike a corner drag,
-  // there is no proportional way to do this from the geometry fields.
-  if (droppedTitle(before, next, app.selection)) {
-    notify("info", "Resizing one axis made the text no longer editable — undo to keep it.");
+  const base = insideUiGesture() ? app.session.gestureBase : null;
+  transformSelection(op);
+  // A number-field scrub sends many absolute values. Repeat the entire
+  // gesture, not the last one-pixel step before release.
+  if (base && before !== app.doc) {
+    const full = geometryTransform(base, app.selection, field, value);
+    if (full) rememberTransform(full);
   }
 }
 
-/** One operation at a time. Every operation is async, even with paper already loaded, so two quick
- *  clicks would otherwise overlap and the second would see the first's commit as "the document
- *  changed while it loaded" — a misleading notice about the user's own click. */
-let booleanRunning = false;
-
-/** Spec (M7) §4, §7. One operation is one commit and one undo step; a refusal, an empty result or a
- *  failed load says so and leaves the document alone. */
-export async function booleanSelection(op: BoolOp): Promise<void> {
-  if (booleanRunning) return;
-  booleanRunning = true;
-  try {
-    cancelActiveGesture();
-    // The first operation of a session waits for paper to download, and nothing blocks the rest of
-    // the UI meanwhile. The result is computed from the document and selection as they were before
-    // that wait, so committing it blindly would overwrite anything the user did during it — an
-    // undo, a delete, a finished drag — with a document that never saw it (invariant 15's hazard,
-    // across an await).
-    const before = app.doc;
-    const sel = app.selection;
-    let out: BoolOutcome;
+/** Paper loads on demand. Check and apply the result in the same turn so a later
+ * pointer-down cannot slip between validation and commit. */
+function geometryCommand<Args extends unknown[], Result>(
+  labelFor: (...args: Args) => string,
+  compute: (doc: Doc, ids: readonly string[], ...args: Args) => Promise<Result>,
+  apply: (result: Result, ids: readonly string[], ...args: Args) => void,
+) {
+  let running = false;
+  return async (...args: Args): Promise<void> => {
+    if (running) return;
+    running = true;
     try {
-      out = await booleanShapes(before, sel, op);
-    } catch {
-      // Paper is fetched on first use, so the realistic failure here is the network, not the
-      // geometry: a dropped connection, or a tab whose build's chunk a deploy has replaced. An
-      // error notice stays until dismissed — an info one would fade on a failure with no other
-      // sign — and the loader cached nothing, so trying again re-fetches (spec M7 §7).
-      notify(
-        "error",
-        // Reload, not "try again": a module fetch that failed is recorded in the browser's module
-        // map, so every later import of the same chunk fails without asking the network again.
-        // Clearing our own cache is necessary but cannot undo that.
-        `${BOOL_LABEL[op]} — the operation could not load. Check your connection, then reload the page.`,
-      );
-      return;
+      cancelActiveGesture();
+      const before = app.doc;
+      const ids = app.selection;
+      const current = trackDocument();
+      const label = labelFor(...args);
+      let result: Result;
+      try {
+        result = await compute(before, ids, ...args);
+      } catch (error) {
+        if (current() && error instanceof RangeError)
+          return notify("info", `${label} — ${error.message}`);
+        // The browser caches failed module imports until reload.
+        if (current())
+          notify(
+            "error",
+            `${label} — the operation could not load. Check your connection, then reload the page.`,
+          );
+        return;
+      }
+      if (!current()) return;
+      if (app.doc !== before || gestureCancel || app.session.gestureBase !== null) {
+        notify("info", `${label} — the document changed while it loaded; try again.`);
+        return;
+      }
+      apply(result, ids, ...args);
+    } finally {
+      running = false;
     }
-    cancelActiveGesture();
-    if (app.doc !== before) {
-      notify("info", `${BOOL_LABEL[op]} — the document changed while it loaded; try again.`);
-      return;
-    }
-    if (out.kind === "refused") {
-      notify("info", `${BOOL_LABEL[op]} — ${BOOL_REASON[out.why]}`);
-      return;
-    }
-    if (out.kind === "empty") {
-      notify("info", `${BOOL_LABEL[op]} left nothing.`);
-      return;
-    }
-    // Selecting something else during the wait changes no document, so the edit still lands — it
-    // was asked for — but the selection is the user's newer intent and is left alone. Checked
-    // before the commit, which prunes the old ids away and replaces the array either way.
-    const keepResult = app.selection === sel;
-    commitDoc(out.doc);
-    // The result reuses the frontmost path's id and replaces its nodes, so an in-range node
-    // selection would name different nodes. Subdivide and reverse already clear it for that reason.
-    setNodeSel([]);
-    if (keepResult) setSelection([out.id]);
-  } finally {
-    booleanRunning = false;
-  }
+  };
 }
+
+export const strokeToPath = geometryCommand(
+  () => "Stroke to path",
+  expandStrokes,
+  (doc, ids) => {
+    forgetGradients(ids, "fill");
+    forgetGradients(ids, "stroke");
+    commitDoc(doc);
+    if (app.nodeTarget && ids.includes(app.nodeTarget)) setNodeSel([]);
+  },
+);
+
+export const booleanSelection = geometryCommand(
+  (op: BoolOp) => BOOL_LABEL[op],
+  booleanShapes,
+  (out, ids, op) => {
+    if (out.kind === "refused")
+      return notify("info", `${BOOL_LABEL[op]} — ${BOOL_REASON[out.why]}`);
+    if (out.kind === "empty") return notify("info", `${BOOL_LABEL[op]} left nothing.`);
+    const keepResult = app.selection === ids;
+    commitDoc(out.doc);
+    // The result reuses an id with different nodes. Preserve unrelated node edits.
+    if (app.nodeTarget === out.id) setNodeSel([]);
+    if (keepResult) setSelection([out.id]);
+  },
+);
 
 /** Spec (M11) §5. */
 export function subdivideSelectionNodes(): void {
@@ -1315,54 +1399,17 @@ export function combineSelection(): void {
   setSelection([out.id]);
 }
 
-let simplifyRunning = false;
-
-/** Spec (M11) §6. Async even when paper is cached, so it refuses to run twice at once and
- *  re-checks the document after the await — the same hazard `booleanSelection` guards. */
-export async function simplifySelection(): Promise<void> {
-  if (simplifyRunning) return;
-  simplifyRunning = true;
-  try {
-    cancelActiveGesture();
-    const why = pathOpRefusal(app.doc, app.selection, "simplify");
-    if (why) {
-      notify("info", `${PATH_LABEL.simplify} — ${why}`);
-      return;
-    }
-    const before = app.doc;
-    const sel = app.selection;
-    let out: SimplifyOutcome;
-    try {
-      out = await simplifyShapes(before, sel);
-    } catch {
-      notify(
-        "error",
-        // Reload, not "try again": a module fetch that failed is recorded in the browser's module
-        // map, so every later import of the same chunk fails without asking the network again.
-        `${PATH_LABEL.simplify} — the operation could not load. Check your connection, then reload the page.`,
-      );
-      return;
-    }
-    cancelActiveGesture();
-    if (app.doc !== before) {
-      notify("info", `${PATH_LABEL.simplify} — the document changed while it loaded; try again.`);
-      return;
-    }
-    if (out.kind === "refused") {
-      notify("info", `${PATH_LABEL.simplify} — ${out.why}`);
-      return;
-    }
-    if (out.kind === "none") {
-      notify("info", `${PATH_LABEL.simplify} — nothing to remove.`);
-      return;
-    }
+export const simplifySelection = geometryCommand(
+  () => PATH_LABEL.simplify,
+  simplifyShapes,
+  (out, ids) => {
+    if (out.kind === "refused") return notify("info", `${PATH_LABEL.simplify} — ${out.why}`);
+    if (out.kind === "none") return notify("info", `${PATH_LABEL.simplify} — nothing to remove.`);
     commitDoc(out.doc);
-    setNodeSel([]);
+    if (app.nodeTarget && ids.includes(app.nodeTarget)) setNodeSel([]);
     notify("info", `Simplified — ${out.before} nodes → ${out.after}.`);
-  } finally {
-    simplifyRunning = false;
-  }
-}
+  },
+);
 
 /** Spec (M6) §2–§4. These change no document, but a selection that moves under a running drag is
  *  the hazard invariant 15 exists for, so the gesture is cancelled first. */
@@ -1446,7 +1493,7 @@ export async function exportPng(
       // `tryDirect: false`: rasterising awaited `img.decode()`, so the tap that opened the dialog
       // is long gone and a direct share would only earn a NotAllowedError (spec M13 §4).
       const r = await deliverFile(file, { tryDirect: false });
-      reportDelivery(r, { file, isDoc: false, note: `${out.w} × ${out.h}`, doc: null });
+      reportDelivery(r, { file, note: `${out.w} × ${out.h}` });
       return;
     }
     const saved = await writePngFile(out.blob, name);
@@ -1539,7 +1586,9 @@ export function importSvgText(text: string): void {
 /** For buttons and menu items. Keyboard paste uses the window `paste` event instead. */
 export async function pasteFromClipboard(): Promise<void> {
   cancelActiveGesture();
+  const current = trackDocument();
   const system = await readClipboardText();
+  if (!current()) return;
   if (system !== null && looksLikeSvg(system)) return pasteText(system);
   if (clip) return pasteText(clip.text);
   if (system !== null) return pasteText(system);
@@ -1575,6 +1624,7 @@ export async function deleteCurrentLayer(): Promise<void> {
     const what = `${n} ${n === 1 ? "object" : "objects"}`;
     if (!(await askConfirm(`Delete layer “${layer.name}” and its ${what}?`, "Delete"))) return;
   }
+  if (!app.doc.layers.includes(layer)) return;
   cancelActiveGesture();
   commitDoc(deleteLayer(app.doc, layer.id));
 }
@@ -1884,16 +1934,16 @@ async function withFont<T>(
   }
 }
 
-/** Spec M21 §4. Strokes are chained so they land in drawing order; `brushEpoch` is bumped by
+/** Spec M21 §4. Strokes are chained so they land in drawing order; `documentEpoch` is bumped by
  *  `replaceDocument`, so a stroke drawn on a document that was since replaced never lands in the
  *  new one. A stroke INSERTS a node and never commits from a stale base, so the document moving
  *  during the await is harmless (invariant 15 does not apply). */
 let brushChain: Promise<void> = Promise.resolve();
-let brushEpoch = 0;
+
 let brushFallbackWarned = false;
 
 export function commitBrushStroke(outline: readonly Vec[]): Promise<void> {
-  const epoch = brushEpoch;
+  const epoch = documentEpoch;
   const zoom = app.view.zoom;
   const layerId = app.currentLayerId;
   const style = brushStyle(app.prefs.style);
@@ -1917,7 +1967,7 @@ export function commitBrushStroke(outline: readonly Vec[]): Promise<void> {
           );
         }
       }
-      if (epoch !== brushEpoch) return;
+      if (epoch !== documentEpoch) return;
       if (subpaths.reduce((n, s) => n + s.nodes.length, 0) < 2) return;
       const target = app.doc.layers.some((l) => l.id === layerId) ? layerId : app.currentLayerId;
       const block = layerBlock(app.doc, target);
@@ -1980,12 +2030,13 @@ async function placeTitleNow(at: Vec): Promise<void> {
   textFocus?.();
   try {
     const before = app.doc;
+    const current = trackDocument();
     const meta = defaultMeta("Text");
     titleRunning = true;
     const subpaths = await withFont(meta, (f) => outlineText(f, meta)).finally(() => {
       titleRunning = false;
     });
-    if (!subpaths || subpaths.length === 0) return;
+    if (!current() || !subpaths || subpaths.length === 0) return;
     if (app.doc !== before) {
       // A patch queued meanwhile was made against the document that moved (review M8).
       dropTitleQueue();
@@ -2107,6 +2158,7 @@ async function reshapeTitle(
   // A tool gesture registered after this point began after the edit was made: it is waited for,
   // not cancelled (below).
   const issued = gestureSerial;
+  const current = trackDocument();
   const target = titleById(targetId);
   if (!target?.text) return;
   const meta = withFace({
@@ -2152,7 +2204,9 @@ async function reshapeTitle(
       },
       quiet,
     );
-    if (!subpaths) return;
+    // Replacement clears the old queue. Anything queued since then belongs to
+    // the new document and must drain even though this result is obsolete.
+    if (!current() || !subpaths) return;
     if (noGlyphs) {
       if (!quiet) notify("error", "This font has no letters for that text.");
       return;
@@ -2179,6 +2233,7 @@ async function reshapeTitle(
     // edit lands as its own undo step, provided the title's text is still what it was made from
     // (the drag may have moved the title; that is kept).
     if (!keepGesture && (await gestureAfter(issued))) {
+      if (!current()) return;
       const now = titleById(id);
       if (now?.text !== target.text || (quiet && selectedTitle()?.id !== id)) {
         if (!quiet) notify("info", "The title changed while the font loaded — try that again.");
@@ -2188,6 +2243,7 @@ async function reshapeTitle(
   } finally {
     titleRunning = false;
   }
+  if (!current()) return;
   if (!keepGesture) cancelToolGesture();
   // An edit landing on a title other than the selected one is no part of the selected title's
   // typing: settled out of its bracket like any other document edit.

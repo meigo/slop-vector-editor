@@ -593,4 +593,16 @@
       stroke-width="1.5"
     />
   {/if}
+  {#if app.overlay?.kind === "sample"}
+    {@const sample = app.overlay}
+    <g
+      transform={`translate(${Math.max(4, sample.at.x - 72)} ${sample.at.y > 66 ? sample.at.y - 60 : sample.at.y + 24})`}
+    >
+      <rect width="146" height="32" rx="6" fill="var(--color-panel)" stroke="var(--color-line)" />
+      <circle cx="16" cy="16" r="9" fill={sample.paint.color} stroke="var(--color-text)" />
+      <text x="32" y="20" font-size="12" fill="var(--color-text)"
+        >{sample.slot === "fill" ? "Fill" : "Stroke"} · {sample.paint.color.toUpperCase()}</text
+      >
+    </g>
+  {/if}
 </g>

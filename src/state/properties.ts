@@ -17,13 +17,13 @@ import {
   type RectShape,
   type Style,
 } from "../doc/document";
-import { rotateNodes, translateNodes } from "../doc/edits";
+import { resizeTransform, repeatOn, type RepeatTransform } from "../tools/repeat";
 import type { NodeRef } from "../doc/path-edit";
-import { resizeNodes } from "../doc/resize";
+
 import { findNode, shapesOf } from "../doc/tree";
 import { isIdentity } from "../geom/mat";
 import type { Vec } from "../geom/vec";
-import { frameCenter, frameResizeMap, selectionBounds, selectionFrame } from "../tools/frame";
+import { selectionBounds, selectionFrame } from "../tools/frame";
 import { normalizeAngle } from "../tools/gizmo";
 
 export type Field<T> = { mixed: true } | { mixed: false; value: T };
@@ -213,31 +213,41 @@ export function selectionGeometry(doc: Doc, ids: readonly string[]): Geometry | 
   return { x: b.x, y: b.y, w: f.box.w, h: f.box.h, r: (normalizeAngle(f.angle) * 180) / Math.PI };
 }
 
+export function geometryTransform(
+  doc: Doc,
+  ids: readonly string[],
+  field: GeometryField,
+  value: number,
+): RepeatTransform | null {
+  if (!Number.isFinite(value)) return null;
+  if (field === "x" || field === "y") {
+    const b = selectionBounds(doc, ids);
+    if (!b) return null;
+    const d = value - (field === "x" ? b.x : b.y);
+    if (Math.abs(d) < EPS) return null;
+    return { kind: "move", dx: field === "x" ? d : 0, dy: field === "y" ? d : 0 };
+  }
+  const f = selectionFrame(doc, ids);
+  if (!f) return null;
+  if (field === "r") {
+    const delta = normalizeAngle((value * Math.PI) / 180 - f.angle);
+    if (Math.abs(delta) < EPS) return null;
+    return { kind: "rotate", angle: delta };
+  }
+  const current = field === "w" ? f.box.w : f.box.h;
+  if (value <= 0 || current === 0 || Math.abs(value - current) < EPS) return null;
+  const to = field === "w" ? { ...f.box, w: value } : { ...f.box, h: value };
+  return resizeTransform(f.box, to);
+}
+
 export function applyGeometryField(
   doc: Doc,
   ids: readonly string[],
   field: GeometryField,
   value: number,
 ): Doc {
-  if (!Number.isFinite(value)) return doc;
-  if (field === "x" || field === "y") {
-    const b = selectionBounds(doc, ids);
-    if (!b) return doc;
-    const d = value - (field === "x" ? b.x : b.y);
-    if (Math.abs(d) < EPS) return doc;
-    return field === "x" ? translateNodes(doc, ids, d, 0) : translateNodes(doc, ids, 0, d);
-  }
-  const f = selectionFrame(doc, ids);
-  if (!f) return doc;
-  if (field === "r") {
-    const delta = normalizeAngle((value * Math.PI) / 180 - f.angle);
-    if (Math.abs(delta) < EPS) return doc;
-    return rotateNodes(doc, ids, delta, frameCenter(f));
-  }
-  const current = field === "w" ? f.box.w : f.box.h;
-  if (value <= 0 || current === 0 || Math.abs(value - current) < EPS) return doc;
-  const to = field === "w" ? { ...f.box, w: value } : { ...f.box, h: value };
-  return resizeNodes(doc, ids, frameResizeMap(f.angle, f.box, to));
+  const op = geometryTransform(doc, ids, field, value);
+  return op ? repeatOn(doc, ids, op).doc : doc;
 }
 
 /** Spec (M4a) §9: the Node section's values. */

@@ -44,7 +44,7 @@ What works today:
 - Context menu: right-click with a mouse, or press and hold with a finger or the Pencil.
 - On iPad, once the Pencil has been used a finger only pans and zooms (so a resting finger never
   draws or selects). The pointing-finger button in the modifier dock ("Fingers select") lets a
-  quick finger tap select again with the Select, Node, Text and Gradient tools.
+  quick finger tap pick again with the Select, Node, Text, Eyedropper and Gradient tools.
 - Drawing rectangles, ellipses, lines, polygons and stars — polygons and stars stay editable
   (sides, star, inner ratio).
 - Selecting (click, Shift-click, drag-select), moving, resizing (strokes keep their width;
@@ -56,6 +56,13 @@ What works today:
   opacity you set on a selection also becomes the default for the next shape you draw. Every
   number can be typed or dragged sideways — the artwork follows live, a drag is one undo step,
   and Shift makes it finer.
+- **Eyedropper (I)**. Select an object, press on a colour and drag to preview it. Release to
+  set the fill, or hold Shift to set the stroke. With nothing selected, the sample becomes a
+  drawing default. This picks the paint and its opacity, including colours along a gradient.
+  Object and group opacity stay separate.
+- **Edit ▸ Repeat transform (⇧⌘D or Ctrl+Shift+D)**. Repeat the last move, resize, rotation,
+  flip or duplicate on the current selection. For a row of evenly spaced copies, Alt-drag
+  once and repeat. Each repeat gets its own undo step. Opening another document resets it.
 - Convert to path and flatten transform.
 - Flip horizontal (⇧H) and vertical (⇧V), from the Object menu, the right-click menu or the top
   bar's flip buttons on wide windows: the selection is mirrored about its own centre, and titles
@@ -122,6 +129,13 @@ What works today:
 - Boolean operations: Unite, Subtract, Intersect and Exclude, on two or more selected shapes — in a
   Path menu in the top bar (with icons on wider windows) and in the right-click menu. The result
   replaces the shapes it was made from; undo brings them back.
+- **Path ▸ Stroke to path** turns a stroke into a filled outline with editable nodes. A
+  shape with a fill keeps it grouped under the outline. Ungroup to edit the two separately.
+- **Path ▸ Offset path…** expands closed shapes and paths by a distance in document pixels.
+  Enter a negative value to inset. Choose round, miter or square corners and check the
+  preview. Keep original places expansions behind their sources and insets in front.
+  Clear it to replace the selected shapes. For both commands, select individual shapes
+  inside groups. Curves in the generated paths are approximated with short straight segments.
 - Path operations, in the same Path menu (menu only, no icons): **Subdivide** (add a node to the
   middle of every segment), **Reverse direction**, **Break apart** (a multi-part path back into
   separate shapes) and its inverse **Combine**, and **Simplify** (fewer nodes, same shape).
@@ -175,6 +189,8 @@ What works today:
 | Cancel / Deselect                               | Esc                                   |
 | Nudge / nudge ×10                               | Arrows / Shift+Arrows                 |
 | Duplicate                                       | ⌘D                                    |
+| Repeat transform                                | ⇧⌘D                                   |
+| Eyedropper (Shift for stroke)                   | I                                     |
 | Cut / Copy / Paste                              | ⌘X / ⌘C / ⌘V                          |
 | Snap on/off                                     | %                                     |
 | Select All / Invert Selection                   | ⌘A / ⇧⌘A                              |
@@ -202,7 +218,8 @@ shaping for complex scripts (bold/italic weight and style are done).
 npm install
 npm run dev       # dev server
 npm run dev:lan   # HTTPS on your LAN, for iPad testing
-npm test          # 1389 unit tests
+npm test          # unit tests
+npm run test:tools # WebKit checks for Eyedropper, Repeat, Offset and Stroke to path
 npm run test:ipad # iPad smoke check in WebKit (Safari's engine); first run: npx playwright install webkit
 npm run build     # type-check + production build
 npm run deploy    # iPad smoke check, then build + deploy to Cloudflare

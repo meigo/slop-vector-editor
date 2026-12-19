@@ -80,6 +80,7 @@
           {onlivestart}
           {onliveend}
           label=""
+          ariaLabel="{label} midpoint percent"
           value={pct}
           min={1}
           max={99}

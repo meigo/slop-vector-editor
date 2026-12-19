@@ -12,7 +12,7 @@ entries supersede earlier ones — mark superseded entries).
 
 - `npm run dev` — Vite dev server. `npm run dev:lan` — HTTPS on the LAN for iPad testing.
 - `npm run build` — `svelte-check && tsc --noEmit && vite build`. Bar: **0 errors, 0 warnings.** The
-  build emits **four** chunks — the app's own (which holds `perfect-freehand` by design: it is small, and the brush needs it on the first stroke), `paper-core`'s, `opentype`'s and the Google Fonts
+  build emits **five** chunks — the app's own (which holds `perfect-freehand` by design: it is small, and the brush needs it on the first stroke), `paper-core`'s, `opentype`'s, the outline tools' lazy `clipper-lib` chunk and the Google Fonts
   catalogue's. The check is not a size bar on the app chunk (it grows with every feature) but that
   the two libraries stay in chunks of their own — paper in `dist/assets/paper-core-*.js` (~72 KB
   gzipped) and opentype in `dist/assets/opentype-*.js` (~68 KB gzipped) — and that the catalogue
@@ -22,10 +22,11 @@ entries supersede earlier ones — mark superseded entries).
   imported `google-fonts.json` other than `loadCatalogue`'s dynamic `import()`
   (`src/text/google-catalogue.ts`). The four bundled fonts are content-hashed `.ttf` assets beside
   them.
-- `npm test` — Vitest, node env, no DOM — 1575 tests in 101 files. Only pure logic is unit-tested.
+- `npm test` — Vitest, node env, no DOM — 1618 tests in 105 files. Only pure logic is unit-tested.
+- `npm run test:tools` — WebKit test for sampling, repeat, offset preview, stroke conversion, SVG reload and undo.
 - `npm run test:ipad` — iPad smoke check (`scripts/ipad-smoke.mjs`, Playwright, ported from
   slop-paint 2026-10-01, extended the same day): the app in WebKit (Safari's engine) at iPad Pro 11
-  with touch, in a fresh profile (never the user's autosave) — 31 checks, landscape then portrait.
+  with touch, in a fresh profile (never the user's autosave) — 32 checks, landscape then portrait.
   Starts its own dev server on a free port; `npm run test:ipad -- <url>` checks a URL (e.g. the
   deployed site). Screenshots in `test-results/ipad/` (gitignored); exit 1 on failure. First run
   per machine: `npx playwright install webkit`. **Two strengths of evidence:** real taps
@@ -89,7 +90,7 @@ every user-visible change.
   and the other shape-to-path constructors), `box.ts` (`Box`, `boxFromPoints`, `unionBox`,
   `boxMap`), `bezier.ts` (cubic point/bounds/flatten helpers, `splitCubic`, `nearestOnSubpath`),
   `bounds.ts` (node/selection bounds through the matrix), `hit.ts` (hit-testing and marquee
-  select; caches flattened outlines keyed per subpath array and scale bucket), `snap.ts` (snap
+  select; caches control bounds and the latest flattened scale per subpath array), `snap.ts` (snap
   targets from the artboard and object bounds, plus path node points via `collectTargets`'s
   `nodes` option, `snapValue`/`snapBox`/`snapPoint`), `paper.ts` (the only module that imports
   paper, loaded on first use; the loader and the two-way conversion between subpaths and Paper's
@@ -192,7 +193,7 @@ every user-visible change.
 - `src/persist/` — `file-io.ts` (File System Access / fallback), `project-io.ts`
   (new/open/save/restore, and `importDocument` — File ▸ Import SVG…, 2026-09-30, which runs the
   paste plan with `source: "file"` through the store's `importSvgText`; a file dropped on the
-  canvas takes the same route), `autosave.ts` (IndexedDB, SVG text, 3 s debounce), `preferences.ts`
+  canvas takes the same route), `autosave.ts` (IndexedDB, SVG text), `autosave-scheduler.ts` (3 s debounce and retry), `preferences.ts`
   (localStorage: style + polygon defaults for new shapes — the style is also updated by every style edit on a selection, flat paints only, through the store's `rememberStyle` (2026-09-28) — snap, the dock's expanded state, the
   sidebar's split ratio and width (`sidebarPx`), the Layers panel's collapse, the Properties
   sections the user closed (`closedSections`), the Brush settings (`brush`), "Fingers select"
@@ -271,9 +272,9 @@ every user-visible change.
 8. **The importer rejects non-finite numbers and invalid/oversized artboards**, falling back to
    `width`/`height`, then 300×150, and reporting "invalid artboard size". A transform list
    containing any unknown function is ignored as a whole (identity), not applied partially. Any
-   coordinate, length or composed transform entry with `|v| > MAX_COORD` (1e9, `parse.ts`) is
-   rejected the same way non-finite values are — `fmt`'s 6-decimal rounding overflows to
-   `Infinity` well before that.
+   coordinate, length or composed transform entry with `|v| > MAX_COORD` (1e9, `svg/limits.ts`) is
+   rejected the same way non-finite values are. Scale drawing checks the resulting path
+   anchors and handles against this same limit before committing.
 9. **Autosave is skipped for the rest of the session when IndexedDB is unavailable**, with a
    single notice — it does not retry on every edit. **A failed write drops the connection** so the
    next one reopens it (review M4, 2026-10-17: Safari can lose it without `onclose`); the font cache
@@ -321,7 +322,8 @@ every user-visible change.
     `replaceDocument`, every selection action (delete/duplicate/nudge/convert/flatten/rect
     radius/style) and `applyGeometry` call `cancelActiveGesture()` first. New document-editing
     store actions must do the same, or an edit made while a drag is in flight can be clobbered
-    when the drag commits.
+    when the drag commits. After awaiting geometry, `geometryCommand` discards the result if a
+    newer gesture is active or the underlying document changed.
 16. **Pointer routing (`input/route.ts`) uses `activeTouches`**: only a second finger starts a
     pinch; a touch while a pen/mouse gesture is already running is ignored — `penActive` states
     this palm rejection outright, rather than leaving it to emerge from the counting. A Pencil
@@ -348,8 +350,9 @@ every user-visible change.
     clears that swallow, so a deliberate tap on a menu item is never the one eaten. A plain tap on
     a member of a multi-selection
     narrows the selection to it; a new pointer-down cancels an active drag.
-17. **Ellipse hit-testing (`geom/hit.ts`) measures outline distance against a sampled 64-point
-    polyline** (nearest point), not along the radius.
+17. **Ellipse hit-testing (`geom/hit.ts`) measures nearest outline distance.** Use the normalized
+    radius for bounds and bisect the distance derivative for ambiguous points. A fixed polygon
+    misses thin strokes on large ellipses.
 18. **`rectPath` merges coincident nodes**: a corner radius equal to half a side no longer yields
     duplicate nodes.
 19. **Keyboard copy/cut/paste use the window `copy`/`cut`/`paste` events** (App.svelte), never
@@ -1056,7 +1059,7 @@ every user-visible change.
     (invariant 15). It keys on the tool that owns the running gesture (`registerGestureCancel`'s
     second argument, passed by `Canvas.svelte`), never on `app.toolId`: a key press mid-drag makes
     the two differ, and either mismatch loses work — a select drag left running erases the stroke on
-    its next move, and a brush stroke cancelled because V was pressed loses its ink. `replaceDocument` bumps `brushEpoch` and clears the pending list, so a stroke never
+    its next move, and a brush stroke cancelled because V was pressed loses its ink. `replaceDocument` bumps `documentEpoch` and clears the pending list, so a stroke never
     lands in a different document. If Paper fails to load, the exact outline is kept unsimplified
     with one error notice per session — ink is never lost; a stroke that fails to land raises "Brush
     — the stroke could not be added." and never rejects the chain. Pressure is read only from
@@ -1292,23 +1295,17 @@ M4b constraint: a closed subpath whose last node coincides with its first is mer
 node fewer) — the pen and node tools must not create that shape (`movePathNodes` can drop a node
 onto the first one), or the writer must emit an explicit closing segment.
 
-M3b (parked, spec §9): a per-document id index for `findNode` lookups during drags — nesting makes
-it more relevant, since `dropTarget` runs `findNode` + `ancestorIds` + `moveNodes` on every
-pointermove.
+The node index in `doc/tree.ts` covers the most recently queried immutable layer tree.
+It includes parent transforms and inherited visibility and lock state. Snap targets use
+cached top-level bounds, sibling bounds along the moving branch, and visible nested anchors
+for the Pen and Node tools. Keep target arrays sorted for binary search.
 
-Parked, not tied to a milestone: a path inside a group contributes no snap targets, because
-`collectTargets` walks only top-level nodes; snap guides are not drawn while a pen draft exists
-(the overlay has one slot); hit-testing flattens at document scale rather than viewport zoom;
-`movePathNodes` can still drag a node onto its subpath's first node; a brush stroke still being
-simplified when Document settings' resize applies lands in its pre-resize coordinates (dropping it
-would lose ink, invariant 48; only the first stroke while Paper loads is exposed).
+`TopMenu.svelte` owns the five top-bar menus' keyboard behaviour. `Modal.svelte` uses a
+native modal dialog and restores the opener's focus on close.
 
-Parked as a group, for a milestone of its own (spec M5 §1 "Out"): accessibility and keyboard work
-— Space not activating a focused button, the Modal focus trap, File-menu keyboard navigation,
-`aria-current`/`aria-selected` on layer rows, the PaintField opacity label, the Midpoint % field
-label, `.ui-mixed`'s contrast; and performance — the id index for `findNode`, layer-row
-measurement caching, `collectTargets` recomputing every bounds per pointer-down,
-`nearestOnSubpath`'s cost, `scaleRefusal`'s full bounds walk per keystroke in Document settings.
+Parked: guides while a pen draft exists, viewport-aware path flattening for hit tests,
+coincident end nodes after a drag, mixed-state contrast, layer-row measurement caching and
+the cost of `nearestOnSubpath`.
 
 ## Verification debt
 

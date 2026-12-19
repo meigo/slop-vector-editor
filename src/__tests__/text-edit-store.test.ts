@@ -744,3 +744,24 @@ describe("a committed title edit lands on the title it was made for", () => {
     expect(sizeOf("t")).toBe(80);
   });
 });
+
+it("a replacement title keeps edits queued while the previous file's font loads", async () => {
+  setSelection(["t"]);
+  void setTitleText("Old");
+  void setTitleOpts({ size: 99 });
+  replaceDocument(docWith(), "Next.svg", null, true);
+  setSelection(["t"]);
+  await setTitleText("New");
+  expect(node().text?.text).toBe("New");
+  expect(node().text?.size).toBe(50);
+  expect(app.notices).toEqual([]);
+});
+
+it("reopening the same snapshot retires a pending title outline", async () => {
+  setSelection(["t"]);
+  const work = setTitleText("Old");
+  replaceDocument(app.doc, "Copy.svg", null, true);
+  await work;
+  expect(node().text?.text).toBe("Tallinn");
+  expect(app.dirty).toBe(false);
+});

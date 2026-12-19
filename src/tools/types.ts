@@ -10,6 +10,7 @@ export type ToolId =
   | "node"
   | "hand"
   | "gradient"
+  | "eyedropper"
   | "warp";
 
 /** Modifier state for tools: physical keys combined with the on-screen modifier dock.

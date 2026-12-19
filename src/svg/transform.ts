@@ -1,12 +1,9 @@
+import { MAX_COORD } from "./limits";
 import { IDENTITY, multiply, rotate, scale, skewX, skewY, translate, type Mat } from "../geom/mat";
 
 const FN_RE = /(matrix|translate|scale|rotate|skewX|skewY)\s*\(([^)]*)\)/g;
 const NUM_RE = /[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/g;
 const rad = (deg: number) => (deg * Math.PI) / 180;
-
-/** Mirrors parse.ts's MAX_COORD; kept as a local copy because parse.ts imports parseTransform,
- *  so importing from parse.ts here would be a circular import. */
-const MAX_COORD = 1e9;
 
 function fnMatrix(name: string, a: number[]): Mat | null {
   switch (name) {

@@ -1,8 +1,9 @@
+import { createAutosaveScheduler } from "./autosave-scheduler";
+
 const DB_NAME = "slop-vector-editor";
 const DB_VERSION = 1;
 const STORE = "autosave";
 const KEY = "current";
-export const AUTOSAVE_DEBOUNCE_MS = 3000;
 
 export type AutosaveRecord = { svg: string; fileName: string; dirty: boolean };
 
@@ -77,49 +78,4 @@ export function writeAutosave(rec: AutosaveRecord): Promise<void> {
   });
 }
 
-let timer: ReturnType<typeof setTimeout> | null = null;
-let reported = false;
-let pending: { get: () => AutosaveRecord; onError: (err: unknown) => void } | null = null;
-
-/** A failed write is retried once — `withDb` has dropped the connection, so the retry reopens it —
- *  and if that fails too the write stays pending, so the next flush (the page hidden again) or
- *  edit writes it rather than the edit being lost. */
-function runWrite(get: () => AutosaveRecord, onError: (err: unknown) => void): void {
-  const rec = get();
-  writeAutosave(rec)
-    .catch(() => writeAutosave(rec))
-    .then(
-      () => {
-        reported = false; // working again: the next outage gets its own notice
-      },
-      (err: unknown) => {
-        pending ??= { get, onError }; // a newer edit's pending write already covers it
-        if (reported) return; // one notice per outage is enough
-        reported = true;
-        onError(err);
-      },
-    );
-}
-
-/** Debounced write. `get` runs when the timer fires, so a burst of edits serializes once. */
-export function scheduleAutosave(get: () => AutosaveRecord, onError: (err: unknown) => void): void {
-  if (timer) clearTimeout(timer);
-  pending = { get, onError };
-  timer = setTimeout(() => {
-    timer = null;
-    pending = null;
-    runWrite(get, onError);
-  }, AUTOSAVE_DEBOUNCE_MS);
-}
-
-/** Writes immediately if an autosave is pending — debounced, or left over from a failed write —
- *  (e.g. the page is about to be hidden), using the same get/onError pair scheduleAutosave last
- *  saw. A no-op otherwise. */
-export function flushAutosave(): void {
-  if (!pending) return;
-  if (timer) clearTimeout(timer);
-  timer = null;
-  const { get, onError } = pending;
-  pending = null;
-  runWrite(get, onError);
-}
+export const { scheduleAutosave, flushAutosave } = createAutosaveScheduler(writeAutosave);

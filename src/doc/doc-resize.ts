@@ -2,7 +2,7 @@ import { isValidArtboardSize, MAX_ARTBOARD, type Doc, type Node, type Shape } fr
 import { nodeBounds } from "../geom/bounds";
 import { IDENTITY, invert, multiply, scale, type Mat } from "../geom/mat";
 import { resizeNode } from "./resize";
-import { MAX_COORD } from "../svg/parse";
+import { MAX_COORD, exceedsLimit, pathOutOfRange } from "../svg/limits";
 
 /** Spec M23 §2: where a crop/extend keeps the drawing — 0 = left/top, 0.5 = centre, 1 = right/bottom. */
 export type Anchor = 0 | 0.5 | 1;
@@ -77,6 +77,18 @@ function extent(node: Node, m: Mat): number {
   return b ? Math.max(Math.abs(b.x), Math.abs(b.y), Math.abs(b.x + b.w), Math.abs(b.y + b.h)) : 0;
 }
 
+// Typing a new scale factor keeps the immutable layer tree. Its extent
+// is independent of the requested scale and the artboard background.
+const extents = new WeakMap<Doc["layers"], number>();
+function drawingExtent(doc: Doc): number {
+  const cached = extents.get(doc.layers);
+  if (cached !== undefined) return cached;
+  let max = 0;
+  for (const l of doc.layers) for (const n of l.children) max = Math.max(max, extent(n, IDENTITY));
+  extents.set(doc.layers, max);
+  return max;
+}
+
 /** Why Scale drawing by `k` can't be applied, or null. The dialog and the store both read this, so
  *  they cannot disagree (the `booleanRefusal` pattern). */
 export function scaleRefusal(doc: Doc, k: number): string | null {
@@ -84,9 +96,8 @@ export function scaleRefusal(doc: Doc, k: number): string | null {
   if (k <= 0) return "Too small — a side must be at least 0.01 px";
   const size = sizeRefusal(round2(doc.artboard.w * k), round2(doc.artboard.h * k));
   if (size) return size;
-  let max = 0;
-  for (const l of doc.layers) for (const n of l.children) max = Math.max(max, extent(n, IDENTITY));
-  if (max * k > MAX_COORD) return `Scaling by ${round2(k)}× would put the drawing out of range`;
+  if (drawingExtent(doc) * k > MAX_COORD)
+    return `Scaling by ${round2(k)}× would put the drawing out of range`;
   return null;
 }
 
@@ -94,15 +105,16 @@ export function scaleRefusal(doc: Doc, k: number): string | null {
  *  importer rejects as "invalid coordinates". `scaleRefusal` measures document space; a node under
  *  a tiny-scale group gets `k` baked into its own coordinates, which only the result shows (review
  *  L17, 2026-10-17). The store checks a scaled document with this before committing it. */
+export function nodeOutOfRange(n: Node): boolean {
+  if (n.transform.some(exceedsLimit)) return true;
+  if (n.kind === "group") return n.children.some(nodeOutOfRange);
+  if (n.kind === "path" && pathOutOfRange(n.subpaths)) return true;
+  const b = nodeBounds(n, IDENTITY);
+  return b !== null && [b.x, b.y, b.x + b.w, b.y + b.h].some(exceedsLimit);
+}
+
 export function outOfRange(doc: Doc): boolean {
-  const far = (v: number) => !(Math.abs(v) <= MAX_COORD);
-  const visit = (n: Node): boolean => {
-    if (n.transform.some(far)) return true;
-    if (n.kind === "group") return n.children.some(visit);
-    const b = nodeBounds(n, IDENTITY);
-    return b !== null && [b.x, b.y, b.x + b.w, b.y + b.h].some(far);
-  };
-  return doc.layers.some((l) => l.children.some(visit));
+  return doc.layers.some((l) => l.children.some(nodeOutOfRange));
 }
 
 /** `resizeNode` with the stroke widths and radii scaled first — but only on a shape it actually

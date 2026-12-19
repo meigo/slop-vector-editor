@@ -108,6 +108,8 @@ export function fakeContext(
       state.selection = pruneSelection(state.session.doc, ids);
       state.gradientStop = null;
     },
+    samplePaint: () => {},
+    rememberTransform: () => {},
     commit: (d) => {
       state.session = commit(state.session, d);
     },

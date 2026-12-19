@@ -172,3 +172,18 @@ describe("nodeBounds", () => {
     expect(b.h).toBeCloseTo(10 + 10 * Math.cos(Math.PI / 5));
   });
 });
+
+it("keeps circular corners exact between the cubic approximation's anchors", () => {
+  const circle: Node = {
+    kind: "rect",
+    id: "r",
+    transform: rotate(Math.PI / 8),
+    style: DEFAULT_STYLE,
+    x: -5000,
+    y: -5000,
+    w: 10000,
+    h: 10000,
+    rx: 5000,
+  };
+  expectBox(nodeBounds(circle, IDENTITY), -5000, -5000, 10000, 10000);
+});

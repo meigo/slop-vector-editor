@@ -3887,3 +3887,64 @@ one is tested (Vitest or a `test:ipad` check that fails without it).
 - Checked: `npm test` 1575 in 101 files; build 0/0, four chunks; lint; `test:ipad` 31 checks.
   Not checked in a browser: most tool fixes (unit-tested through the fake context). Owed on the
   iPad: see the checklist's "Full-review fixes" section.
+
+## 2026-12-19 — Document and file operations review
+
+- A delayed Save can no longer attach an old file handle after Open, New or Rename. Saving
+  still captures the drawing at the time of the request, so subsequent edits stay dirty.
+  A second Save during a write asks the user to retry once the write finishes.
+- Open, Import and clipboard reads ignore results for a replaced document. Open checks again
+  for new work after the picker closes. Restore also checks for renames and pending strokes.
+- Extracted autosave scheduling from IndexedDB access. A failed write cannot retry over a newer
+  flush. Serialization failures now get the same notice and later flush as storage failures.
+- SVG and PNG share stream cleanup. Only picker cancellation is silent. An aborted write now
+  reaches the error notice.
+- Verified 1584 tests in 103 files, lint, production build and the WebKit iPad smoke suite.
+
+## 2026-12-19 — Geometry, selection and rendering review
+
+- Boolean and Simplify share a command handler. A late result leaves a newer drag intact,
+  respects document replacement and preserves node selections on unrelated paths.
+- Ellipse and rounded rectangle picking follows the curved outline. Rounded rectangle
+  bounds use the projected inset rectangle and corner disk, including under skew.
+- Path picking rejects distant probes using control point bounds before flattening and
+  retains only the latest scale per geometry. Rendering and export reuse SVG path strings
+  when a transform or style edit preserves the subpaths.
+- Verified 1591 tests in 103 files, lint, production build and the WebKit iPad smoke suite.
+
+## 2026-12-19 — History, titles and document resize
+
+- Deferred undo and redo stay with their original document. Replacing a document clears
+  queued title patches. An old outline completing later preserves the new file's queued edits.
+- Document settings waits for pending brush strokes before allowing a size change. Scale
+  validation reuses the drawing extent while the layer tree stays unchanged.
+- SVG readers and resize checks share coordinate limits. Reject out-of-range Bézier handles
+  and crop translations before committing. A rejected resize keeps the existing filename.
+- Verified 1596 tests in 103 files, lint, production build and 31 WebKit iPad smoke checks.
+  A separate WebKit check simulated a pending stroke and verified Apply enabled after it cleared.
+
+## 2026-12-19 — Layer lookup, snapping and keyboard controls
+
+- Index node ids, ancestor transforms and inherited lock and visibility state for the latest
+  layer tree. Cache top-level bounds and binary-search sorted snap targets.
+- When moving a child, snap to visible siblings and skip the moving branch's own bounds.
+  The Pen and Node tools also see path anchors inside transformed groups.
+- The five top menus share keyboard navigation. Space activates focused buttons. Native
+  modal dialogs keep Tab inside and restore the opener on close. Layer and object controls
+  expose current and selected states. Paint opacity and midpoint fields have accessible names.
+- Verified 1599 unit tests in 103 files, lint, production build and 32 WebKit smoke checks,
+  including keyboard navigation and focus return. Physical iPad keyboard checks remain.
+
+## 2026-12-19 — Eyedropper, Repeat transform, Stroke to path and Offset path
+
+- Eyedropper previews a paint during a press and samples fills, strokes and gradients
+  through transformed groups. Shift targets stroke. An empty selection changes the default.
+- Edit ▸ Repeat transform replays a completed move, copy, resize, rotation or flip relative
+  to the current selection. The shortcut is Ctrl/⌘ Shift D. Alt-drag repeats as a copy.
+- Path ▸ Stroke to path expands local strokes with their SVG caps and joins. Filled shapes
+  retain a separate fill under the outline, with the original opacity on their group.
+- Path ▸ Offset path uses document pixels, supports signed distance, previews the result
+  and keeps the original by default. Both tools produce polygonal contours using a lazy
+  geometry chunk with clipper-lib (about 27 KB compressed).
+- Verified 1618 unit tests, production build with five JS chunks, lint, all 32 iPad WebKit
+  checks and the new test:tools WebKit suite. Physical device checks remain.

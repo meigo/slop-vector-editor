@@ -8,6 +8,7 @@ import {
   clearOrLeaveGroup,
   deleteSelectionOrNodes,
   duplicateSelection,
+  repeatLastTransform,
   fitArtboard,
   groupSelection,
   flipSelection,
@@ -84,6 +85,9 @@ export function runEditAction(a: EditAction): boolean {
       return true;
     case "delete":
       if (!toolTook("backspace")) deleteSelectionOrNodes();
+      return true;
+    case "repeat":
+      repeatLastTransform();
       return true;
     case "duplicate":
       duplicateSelection();

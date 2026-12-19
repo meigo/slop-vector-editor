@@ -117,6 +117,7 @@
       {onlivestart}
       {onliveend}
       label=""
+      ariaLabel="{label} opacity percent"
       value={Math.round(paint.opacity * 100)}
       min={0}
       max={100}
